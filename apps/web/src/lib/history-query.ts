@@ -80,4 +80,3 @@ export function historyFirstPageHref(params: { q: string; outcome: HistoryOutcom
   const query = search.toString();
   return query ? `/history?${query}` : "/history";
 }
-
