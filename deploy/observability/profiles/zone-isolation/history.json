@@ -1,0 +1,19 @@
+{
+  "minutes": 30,
+  "alert": "Доступность отчётов",
+  "route": {
+    "metric": "zone_report_route_east",
+    "on": "Новые запросы направлены на восточную реплику",
+    "off": "Новые запросы направлены на западную реплику"
+  },
+  "series": [
+    {"metric": "wom_incident_healthy", "points": [[-30, 1], [-18, 1], [-17, 0]], "jitter": 0},
+    {"metric": "zone_report_route_east", "points": [[-30, 0]]},
+    {"metric": "zone_report_requests_last_10", "labels": {"result": "served"}, "points": [[-30, 10], [-17.75, 10], [-17, 0]]},
+    {"metric": "zone_report_requests_last_10", "labels": {"result": "error"}, "points": [[-30, 0], [-17.75, 0], [-17, 10]]}
+  ],
+  "logs": [
+    {"source": "reports-api", "minute": -17.75, "repeatEverySec": 5, "endMinute": -17, "line": "{\"event\":\"report_request\",\"result\":\"served\",\"route\":\"report-store-west\",\"report_id\":\"northstar-quarterly-204\",\"revision\":\"7\",\"sha256\":\"3dffa8e1c339d6fbf5f10189e9c2b472bcbac19babfe8c4abc72760d8923b801\"}"},
+    {"source": "reports-api", "minute": -17, "repeatEverySec": 5, "endMinute": -1, "line": "{\"event\":\"report_request\",\"result\":\"error\",\"route\":\"report-store-west\",\"error\":\"URLError\"}"}
+  ]
+}

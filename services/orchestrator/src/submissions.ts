@@ -191,15 +191,19 @@ export class SubmissionRunner {
   /** one run, but never longer than maxRunMs: a stage that hangs for good must not hold the whole queue */
   private async runBounded(id: string): Promise<void> {
     const limit = this.opts.maxRunMs ?? DEFAULT_MAX_RUN_MS;
+    const startedAt = new Date();
+    const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<"expired">((resolve) => {
       timer = setTimeout(() => resolve("expired"), limit);
     });
     try {
-      const outcome = await Promise.race([this.run(id).then(() => "done" as const), expired]);
+      const outcome = await Promise.race([this.run(id, startedAt, controller.signal).then(() => "done" as const), expired]);
       if (outcome === "expired") {
         logger.error({ submissionId: id, limitMs: limit }, "submission test abandoned: it ran past the time limit");
-        await this.failTesting(id, `Прогон остановлен: превышен общий лимит времени ${Math.round(limit / 60_000)} мин.`);
+        const reason = `Прогон остановлен: превышен общий лимит времени ${Math.round(limit / 60_000)} мин.`;
+        controller.abort(new Error(reason));
+        await this.failTesting(id, startedAt, reason);
       }
     } finally {
       clearTimeout(timer);
@@ -207,9 +211,9 @@ export class SubmissionRunner {
   }
 
   /** TESTING -> FAILED with a note for the author; only a row that is still TESTING is touched (a moderator may have decided it meanwhile) */
-  private async failTesting(id: string, error: string): Promise<boolean> {
+  private async failTesting(id: string, updatedAt: Date, error: string): Promise<boolean> {
     const moved = await this.prisma.scenarioSubmission.updateMany({
-      where: { id, status: SubmissionStatus.TESTING },
+      where: { id, status: SubmissionStatus.TESTING, updatedAt },
       data: { status: SubmissionStatus.FAILED, testReport: { ok: false, steps: [], error } as Prisma.InputJsonValue },
     });
     return moved.count === 1;
@@ -223,12 +227,12 @@ export class SubmissionRunner {
   async failStuck(olderThanMs: number = STUCK_TESTING_GRACE_MS, now: Date = new Date()): Promise<string[]> {
     const rows = await this.prisma.scenarioSubmission.findMany({
       where: { status: SubmissionStatus.TESTING, updatedAt: { lt: new Date(now.getTime() - olderThanMs) } },
-      select: { id: true },
+      select: { id: true, updatedAt: true },
     });
     const failed: string[] = [];
-    for (const { id } of rows) {
+    for (const { id, updatedAt } of rows) {
       if (id === this.current || this.queue.includes(id)) continue;
-      if (await this.failTesting(id, "Прогон прервался и не записал результат. Запусти проверку ещё раз.")) {
+      if (await this.failTesting(id, updatedAt, "Прогон прервался и не записал результат. Запусти проверку ещё раз.")) {
         failed.push(id);
         logger.warn({ submissionId: id }, "submission stuck in TESTING: marked FAILED");
       }
@@ -236,20 +240,28 @@ export class SubmissionRunner {
     return failed;
   }
 
-  async run(id: string): Promise<void> {
+  async run(id: string, startedAt = new Date(), signal?: AbortSignal): Promise<void> {
     const sub = await this.prisma.scenarioSubmission.findUnique({ where: { id } });
-    if (!sub) return;
-    if (!TESTABLE.includes(sub.status)) return;
-    await this.prisma.scenarioSubmission.update({ where: { id }, data: { status: SubmissionStatus.TESTING, testReport: Prisma.JsonNull } });
+    if (!sub || !TESTABLE.includes(sub.status) || signal?.aborted) return;
+    const claimed = await this.prisma.scenarioSubmission.updateMany({
+      where: { id, status: sub.status, updatedAt: sub.updatedAt },
+      data: { status: SubmissionStatus.TESTING, updatedAt: startedAt, testReport: Prisma.JsonNull },
+    });
+    if (!claimed.count) return;
+    const attempt = { id, status: SubmissionStatus.TESTING, updatedAt: startedAt };
     logger.info({ submissionId: id, slug: sub.slug }, "submission test started");
 
     let tmp: string | null = null;
     let report: Record<string, unknown> = { ok: false, steps: [] as unknown[] };
     try {
+      signal?.throwIfAborted();
       // inside the try: a failure here (the disk is full) must end in FAILED, not leave the row in TESTING for good
       tmp = mkdtempSync(path.join(os.tmpdir(), "wom-sub-"));
       const { dir } = extractScenarioZip(new Uint8Array(sub.archive), tmp);
       const declared = loadScenarioFolder(dir);
+      if (declared.meta.environment?.cluster?.chaosMesh) {
+        throw new Error("Chaos Mesh доступен только в штатном каталоге платформы.");
+      }
       const lintErrors = lintBundle(declared).filter((i) => i.level === "error");
       if (lintErrors.length) throw new Error(`lint: ${lintErrors.map((e) => e.message).join("; ")}`);
       if (!declared.meta.environment) throw new Error("текстовый сценарий без окружения: нечего проверять");
@@ -258,6 +270,7 @@ export class SubmissionRunner {
       const env = bundle.meta.environment!;
       // the build writes to the same disk as the stands, and a kubernetes stand needs the egress guard alive
       await this.opts.host.assertHostReady(env.kind === "kubernetes" ? "kubernetes" : "docker");
+      signal?.throwIfAborted();
 
       // build the image on the sandbox daemon
       let buildLog = "";
@@ -280,12 +293,14 @@ export class SubmissionRunner {
         buildLog = scrubHostPaths(r.log.slice(-3000));
       }
 
+      signal?.throwIfAborted();
       const t = await runScenarioTest(guardedRuntime(this.runtime, this.opts.host, `submission-${id}`), bundle, { timeoutMs: this.opts.testTimeoutMs, log: (l) => logger.debug({ submissionId: id }, l) });
+      signal?.throwIfAborted();
       report = { ok: t.ok, steps: t.steps, timings: t.timings, build: buildLog };
       // the record stored at upload time is what gets published; keep it in sync with what was tested
       // only while the row is still TESTING: a moderator who decided it meanwhile is not overwritten by a late verdict
       const saved = await this.prisma.scenarioSubmission.updateMany({
-        where: { id, status: SubmissionStatus.TESTING },
+        where: attempt,
         data: {
           status: t.ok ? SubmissionStatus.PASSED : SubmissionStatus.FAILED,
           testReport: report as Prisma.InputJsonValue,
@@ -297,7 +312,7 @@ export class SubmissionRunner {
       const message = err instanceof Error ? err.message : String(err);
       report = { ...report, ok: false, error: scrubHostPaths(message).slice(0, 2000) };
       await this.prisma.scenarioSubmission.updateMany({
-        where: { id, status: SubmissionStatus.TESTING },
+        where: attempt,
         data: { status: SubmissionStatus.FAILED, testReport: report as Prisma.InputJsonValue },
       });
       logger.warn({ submissionId: id, err: message.slice(0, 300) }, "submission test failed");

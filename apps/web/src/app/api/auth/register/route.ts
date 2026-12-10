@@ -33,10 +33,9 @@ export async function POST(req: Request) {
   const dayGate = dayKey ? rateLimit(dayKey, { limit: registrationsPerIpPerDay(), windowMs: 24 * 60 * 60_000 }) : null;
   if (dayGate && !dayGate.ok) return tooMany(dayGate.retryAfterMs, "С твоего адреса сегодня уже создано слишком много учётных записей.");
 
+  let user;
   try {
-    const user = await registerUser({ ...parsed.data, email: parsed.data.email || undefined });
-    await createSession(user.id);
-    return NextResponse.json({ ok: true });
+    user = await registerUser({ ...parsed.data, email: parsed.data.email || undefined });
   } catch (err) {
     if (dayKey) rateLimitRefund(dayKey); // only created accounts count
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -44,4 +43,6 @@ export async function POST(req: Request) {
     }
     throw err;
   }
+  if (!(await createSession(user))) return NextResponse.json({ error: "Учётная запись создана. Войди заново." }, { status: 409 });
+  return NextResponse.json({ ok: true });
 }

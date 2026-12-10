@@ -42,6 +42,7 @@ services:
       # share the 100 connections of PostgreSQL, so each gets a fixed share (DB_POOL_LIMIT) and a visible wait limit
       DATABASE_URL: postgresql://wom:${POSTGRES_PASSWORD:-wom}@db:5432/wom?schema=public&connection_limit=${DB_POOL_LIMIT:-10}&pool_timeout=${DB_POOL_TIMEOUT_SEC:-20}&connect_timeout=10
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?set INTERNAL_TOKEN in .env}
+      INACTIVE_ACCOUNT_DAYS: ${INACTIVE_ACCOUNT_DAYS:-7}
       PORT: "8080"
       DOCKER_SOCKET: /var/run/docker.sock
       MAX_SESSIONS_PER_USER: "1"
@@ -87,6 +88,7 @@ services:
       ORCHESTRATOR_URL: http://orchestrator:8080
       ORCHESTRATOR_PUBLIC_URL: ${ORCHESTRATOR_PUBLIC_URL:-http://127.0.0.1:3080}
       REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
+      INACTIVE_ACCOUNT_DAYS: ${INACTIVE_ACCOUNT_DAYS:-7}
       # feedback link shown in the footer and on the session page: a Telegram chat or mailto: address; empty = no links
       CONTACT_URL: ${CONTACT_URL:-}
       # slice 1: LAN demo over plain http (no TLS yet). Set to "true" behind Caddy in slice 5.

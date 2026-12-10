@@ -1,5 +1,6 @@
 export * from "./schema";
 export * from "./load";
+export { enabledChaosSlugs, resolveScenarioSource, type ScenarioSource } from "./scenario-source";
 export * from "./lint";
 export * from "./manifest-lint";
 export { findPython, pythonFiles, pythonSyntaxIssues } from "./pycheck";

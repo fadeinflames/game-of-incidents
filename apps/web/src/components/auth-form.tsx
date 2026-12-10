@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { postJson } from "@/lib/post-json";
 
-export function AuthForm({ mode }: { mode: "login" | "register" }) {
+export function AuthForm({ mode, destination = "/scenarios" }: { mode: "login" | "register"; destination?: string }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,17 +23,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         ? { identity: form.get("identity"), password: form.get("password") }
         : { username: form.get("username"), password: form.get("password") };
     const r = await postJson(`/api/auth/${mode}`, payload);
-    setBusy(false);
     if (!r.ok) {
+      setBusy(false);
       setError(r.error);
       return;
     }
-    router.push("/scenarios");
+    router.replace(destination);
     router.refresh();
   }
 
   return (
-    <form onSubmit={onSubmit} method="post" className="panel flex flex-col gap-3 p-5 shadow-[0_30px_80px_-40px_rgba(99,102,241,0.6)]" data-hydrated={hydrated ? "true" : "false"}>
+    <form onSubmit={onSubmit} method="post" className="panel flex flex-col gap-3 p-5" data-hydrated={hydrated ? "true" : "false"}>
       {mode === "login" ? (
         <label className="flex flex-col gap-1 text-sm">
           Имя пользователя
@@ -42,8 +42,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       ) : (
         <label className="flex flex-col gap-1 text-sm">
           Имя пользователя
-          <input name="username" required minLength={3} maxLength={32} pattern="[A-Za-z0-9._-]+" autoComplete="username" aria-describedby="auth-username-hint" className="input" />
-          <span id="auth-username-hint" className="text-xs" style={{ color: "var(--muted)" }}>Латиница, цифры, точка, дефис. Почта не нужна.</span>
+          <input name="username" required minLength={3} maxLength={32} pattern={"[A-Za-z0-9._\\-]+"} autoComplete="username" aria-describedby="auth-username-hint" className="input" />
+          <span id="auth-username-hint" className="text-xs" style={{ color: "var(--muted)" }}>От 3 до 32 символов. Латинские буквы, цифры, точка, дефис и подчёркивание. Почта не нужна.</span>
         </label>
       )}
       <div className="flex flex-col gap-1 text-sm">
@@ -71,7 +71,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
         {mode === "register" && (
           <span id="auth-password-hint" className="text-xs text-muted">
-            Не короче 8 символов. Почты нет, пароль сам не восстановить: сохрани его в менеджере паролей.
+            От 8 символов, до 72 байт в UTF-8. Почты нет, пароль сам не восстановить: сохрани его в менеджере паролей.
           </span>
         )}
       </div>
@@ -81,7 +81,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </p>
       )}
       <button className="btn btn-primary mt-2 justify-center" disabled={busy} type="submit">
-        {mode === "login" ? "Войти" : "Создать аккаунт"}
+        {busy ? (mode === "login" ? "Входим…" : "Создаём аккаунт…") : (mode === "login" ? "Войти" : "Создать аккаунт")}
       </button>
     </form>
   );

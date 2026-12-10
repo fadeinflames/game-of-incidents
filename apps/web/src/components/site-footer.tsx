@@ -1,19 +1,14 @@
 // Footer of the landing and of the signed-in pages: the name, where the game came from and the few links people look for.
 import Link from "next/link";
+import { registrationEnabled } from "@/lib/env";
 import { ContactLink } from "./contact-link";
 
 export function SiteFooter({ signedIn }: { signedIn: boolean }) {
   return (
     <footer className="mt-10 grid gap-6 border-t border-[var(--border)] pt-6 text-sm sm:grid-cols-[1.4fr_1fr]" style={{ color: "var(--muted)" }}>
       <div>
-        <p className="mb-1 flex items-center gap-2 font-bold text-[var(--text)]">
-          <span
-            aria-hidden="true"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-xs font-extrabold text-[#1a1000]"
-            style={{ background: "linear-gradient(135deg, #ffc94d, #fb923c)" }}
-          >
-            !
-          </span>
+        <p className="mb-1 flex items-center gap-2 font-semibold text-fg">
+          <span aria-hidden="true" className="brand-mark">!</span>
           Game of Incidents
         </p>
         <p className="max-w-md text-xs leading-relaxed">
@@ -37,11 +32,14 @@ export function SiteFooter({ signedIn }: { signedIn: boolean }) {
             <Link href="/login" className="text-[var(--muted)] hover:text-[var(--text)]">
               Войти
             </Link>
-            <Link href="/register" className="text-[var(--muted)] hover:text-[var(--text)]">
-              Создать аккаунт
-            </Link>
+            {registrationEnabled() && (
+              <Link href="/register" className="text-[var(--muted)] hover:text-[var(--text)]">
+                Создать аккаунт
+              </Link>
+            )}
           </>
         )}
+        <Link href="/changelog" className="text-muted hover:text-fg">Что нового</Link>
         <ContactLink className="text-[var(--muted)] hover:text-[var(--text)]" />
       </nav>
     </footer>

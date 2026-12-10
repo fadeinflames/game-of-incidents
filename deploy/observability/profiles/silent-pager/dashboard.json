@@ -1,0 +1,11 @@
+{
+  "uid":"incident","title":"Магазин · страницы товаров и оповещения","schemaVersion":39,"version":1,
+  "refresh":"10s","time":{"from":"now-2h","to":"now"},"timezone":"browser",
+  "panels":[
+    {"id":1,"type":"timeseries","title":"Покупатели за последнюю минуту","datasource":{"type":"prometheus","uid":"metrics"},"targets":[{"refId":"A","expr":"store_shoppers_served_60s","legendFormat":"Получили страницу"},{"refId":"B","expr":"store_shoppers_abandoned_60s","legendFormat":"Ушли"}],"gridPos":{"x":0,"y":0,"w":12,"h":8},"fieldConfig":{"defaults":{"min":0},"overrides":[]}},
+    {"id":2,"type":"timeseries","title":"Сейчас повторяют запрос","datasource":{"type":"prometheus","uid":"metrics"},"targets":[{"refId":"A","expr":"store_shoppers_retrying","legendFormat":"Покупатели"}],"gridPos":{"x":12,"y":0,"w":12,"h":8},"fieldConfig":{"defaults":{"min":0},"overrides":[]}},
+    {"id":3,"type":"timeseries","title":"DNS кластера","datasource":{"type":"prometheus","uid":"metrics"},"targets":[{"refId":"A","expr":"cluster_dns_ready","legendFormat":"Готовые контейнеры"},{"refId":"B","expr":"cluster_dns_restarts","legendFormat":"Рестарты текущих подов"}],"gridPos":{"x":0,"y":8,"w":12,"h":8},"fieldConfig":{"defaults":{"min":0},"overrides":[]}},
+    {"id":4,"type":"timeseries","title":"Провайдер оповещений · секунд с последнего heartbeat","datasource":{"type":"prometheus","uid":"metrics"},"targets":[{"refId":"A","expr":"pager_heartbeat_age_seconds","legendFormat":"Секунды"}],"gridPos":{"x":12,"y":8,"w":12,"h":8},"fieldConfig":{"defaults":{"min":0},"overrides":[]}},
+    {"id":5,"type":"logs","title":"Магазин и оповещения","datasource":{"type":"loki","uid":"logs"},"targets":[{"refId":"A","expr":"{source=~\"shoppers|aggregator|alert-relay|pager|alerts\"}","legendFormat":""}],"gridPos":{"x":0,"y":16,"w":24,"h":10},"options":{"showTime":true,"sortOrder":"Descending"}}
+  ]
+}

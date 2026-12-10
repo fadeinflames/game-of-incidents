@@ -32,6 +32,14 @@ describe("Markdown", () => {
     expect(html("| a | b |\n|---|---|\n| 1 | 2 |")).toContain('class="table-wrap"');
   });
 
+  it("gives each command block its own copy button and leaves inline code alone", () => {
+    const out = html("Use `sh`.\n\n~~~sh\none\ntwo\n~~~\n\n~~~\nthree\n~~~");
+    expect(out.match(/<button\b/g)).toHaveLength(2);
+    expect(out).toContain("<p>Use <code>sh</code>.</p>");
+    expect(out).toContain('<pre><code class="language-sh">one\ntwo\n</code></pre>');
+    expect(out).toContain("<pre><code>three\n</code></pre>");
+  });
+
   // the session page owns the h1 (the scenario title); the author's headings go one level down
   it("never emits a second h1 and shifts the headings one level down", () => {
     const out = html("# Алерт\n\n## Что известно\n\n### Детали\n\nтекст");

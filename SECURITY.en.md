@@ -31,4 +31,4 @@ The platform runs **untrusted player actions** in sandboxes. Linux scenarios run
 
 ## Supported versions
 
-Before 1.0, fixes are released for the latest `main` commit and the latest tag only.
+Security fixes apply to the current `main` branch and the latest release.

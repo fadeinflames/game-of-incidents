@@ -3,7 +3,7 @@
 import type { PrismaClient } from "@prisma/client";
 // a value import: Prisma.DbNull is a runtime object
 import { Difficulty, Prisma } from "@prisma/client";
-import { importVariants, TUTORIAL_SUFFIX, validateImportRecord, type ImportRecord } from "@wom/scenario";
+import { ImportRecordError, importVariants, TUTORIAL_SUFFIX, validateImportRecord, type ImportRecord } from "@wom/scenario";
 
 export type ImportExtra = {
   authorId?: string | null;
@@ -44,9 +44,12 @@ function rowData(r: ImportRecord, extra: ImportExtra) {
 }
 
 /** upserts the regular copy (returned) and, when the record has a guide, the teaching copy; a stale teaching copy is unpublished */
-export async function upsertImportRecord(prisma: PrismaClient, r: ImportRecord, extra: ImportExtra = {}) {
+export async function upsertImportRecord(prisma: Pick<PrismaClient, "scenario">, r: ImportRecord, extra: ImportExtra = {}) {
   // the one gate in front of the table for the seed, /api/import and moderation approve; throws ImportRecordError
   validateImportRecord(r);
+  if (r.environmentJson?.cluster?.chaosMesh && (extra.source !== "seed" || extra.authorId)) {
+    throw new ImportRecordError(["Chaos Mesh доступен только в штатном каталоге платформы."]);
+  }
   const { regular, tutorial } = importVariants(r);
   const base = rowData(regular, extra);
   const row = await prisma.scenario.upsert({ where: { slug: regular.slug }, update: base, create: base });

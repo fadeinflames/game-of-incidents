@@ -1,0 +1,81 @@
+{
+  "minutes": 360,
+  "series": [
+    {
+      "metric": "wom_blind_monitoring_gateway_last_write_age_seconds",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 0], [-330, 1800], [-300, 3600], [-270, 5400], [-240, 7200], [-210, 9000], [-180, 10800], [-150, 12600], [-120, 14400], [-90, 16200], [-60, 18000], [-30, 19800], [-1, 21540], [0, 21600]]
+    },
+    {
+      "metric": "wom_blind_monitoring_gateway_writes_total",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 0], [0, 0]],
+      "linear": true
+    },
+    {
+      "metric": "wom_blind_monitoring_gateway_tls_handshake_errors_total",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 0], [-300, 58], [-120, 194], [0, 242]],
+      "linear": true
+    },
+    {
+      "metric": "wom_blind_monitoring_gateway_ca_active",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 2], [0, 2]]
+    },
+    {
+      "metric": "wom_blind_monitoring_trust_store_has_current_ca",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 0], [0, 0]]
+    },
+    {
+      "metric": "wom_blind_monitoring_tls_verified",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 1], [0, 1]]
+    },
+    {
+      "metric": "wom_blind_monitoring_prometheus_ready_replicas",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 1], [0, 1]]
+    },
+    {
+      "metric": "wom_blind_monitoring_checkout_ready_replicas",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 2], [0, 2]]
+    },
+    {
+      "metric": "wom_incident_healthy",
+      "labels": {"cluster": "prod-ru-1", "scenario": "blind-monitoring"},
+      "points": [[-360, 0], [0, 0]]
+    }
+  ],
+  "logs": [
+    {
+      "source": "security",
+      "line": "planned trust bundle rotation published as version 2",
+      "minute": -360
+    },
+    {
+      "source": "prometheus",
+      "line": "remote_write: batch delivery failed; x509: certificate signed by unknown authority",
+      "minute": -355,
+      "repeatEverySec": 900,
+      "endMinute": 0
+    },
+    {
+      "source": "metrics-gateway",
+      "line": "TLS handshake failures are increasing; peer details omitted",
+      "minute": -350,
+      "repeatEverySec": 1800,
+      "endMinute": 0
+    },
+    {
+      "source": "alerts",
+      "line": "NoDataFromCluster prod-ru-1: no recent samples",
+      "minute": -330,
+      "repeatEverySec": 3600,
+      "endMinute": 0
+    }
+  ],
+  "alert": "Доставка метрик prod-ru-1 в центральный шлюз"
+}

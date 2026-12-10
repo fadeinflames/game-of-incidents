@@ -23,4 +23,4 @@ export function siteHost(url: string = SITE_URL): string {
 }
 
 /** pages a search engine may index; everything else is behind the login */
-export const PUBLIC_PATHS = ["/"] as const;
+export const PUBLIC_PATHS = ["/", "/changelog"] as const;

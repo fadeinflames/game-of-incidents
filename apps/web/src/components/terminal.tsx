@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { TERMINAL_MIN_CONTRAST, TERMINAL_THEME } from "@/lib/terminal-theme";
@@ -18,21 +18,20 @@ import {
   type LinkStatus,
 } from "@/lib/terminal-link";
 
-const SR_PREF_KEY = "wom.terminal.screenReader";
-
-// a per-viewer convenience: where storage is blocked the terminal still works, in its default mode
-function readScreenReaderPref(): boolean {
-  try {
-    return localStorage.getItem(SR_PREF_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 /** a dim line inside the terminal itself: it is what a screen reader in screen-reader mode reads out, and what stays in the scrollback */
 const notice = (text: string) => `\r\n\x1b[33m[${text}]\x1b[0m\r\n`;
 
-export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsBase: string; /** where the focus goes on a double Escape; returns false when it has nowhere to go */ onExit?: () => boolean }) {
+export type TerminalHandle = { focus(): void };
+
+export function Terminal({ sessionId, wsBase, onExit, ref, screenReader, onToggleScreenReader }: {
+  sessionId: string;
+  wsBase: string;
+  /** Where the focus goes on a double Escape; returns false when it has nowhere to go. */
+  onExit: () => boolean;
+  ref?: Ref<TerminalHandle>;
+  screenReader: boolean;
+  onToggleScreenReader: () => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const exitRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -40,7 +39,19 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
   const wsRef = useRef<WebSocket | null>(null);
   const [status, setStatus] = useState<LinkStatus>("connecting");
   const [attemptShown, setAttemptShown] = useState(0);
-  const [screenReader, setScreenReader] = useState(false);
+  const screenReaderRef = useRef(screenReader);
+
+  useEffect(() => {
+    screenReaderRef.current = screenReader;
+    if (termRef.current) termRef.current.options.screenReaderMode = screenReader;
+  }, [screenReader]);
+
+  useImperativeHandle(ref, () => ({
+    focus() {
+      if (termRef.current) termRef.current.focus();
+      else hostRef.current?.focus();
+    },
+  }), []);
 
   // the link's own bookkeeping; none of it is rendered, so refs
   const attemptRef = useRef(0);
@@ -96,7 +107,7 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
 
       let token: string;
       try {
-        const r = await fetch(`/api/sessions/${sessionId}/terminal-token`, { method: "POST" });
+        const r = await fetch(`/api/sessions/${sessionId}/terminal-token`, { method: "POST", signal: AbortSignal.timeout(15_000) });
         if (stale()) return; // the terminal was closed, or the button started a newer attempt, while the token was being fetched
         if (!r.ok) {
           // not signed in, or the session is no longer running: asking again will not help
@@ -151,7 +162,7 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
         setStatus("connected");
         fitRef.current?.fit();
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-        term.focus();
+        if (!auto && (document.activeElement === document.body || hostRef.current?.contains(document.activeElement))) term.focus();
         setTimeout(() => {
           fitRef.current?.fit();
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -192,7 +203,7 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
         minimumContrastRatio: TERMINAL_MIN_CONTRAST,
         scrollback: 5000, // long `describe` / `logs` outputs stay reachable
         // off by default (it costs speed); the person switches it on in the title bar
-        screenReaderMode: readScreenReaderPref(),
+        screenReaderMode: screenReaderRef.current,
       });
       const fit = new Fit();
       term.loadAddon(fit);
@@ -269,31 +280,11 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
     };
   }, [connect, clearRetry]);
 
-  // the stored choice reaches the state after hydration, the choice itself reaches the running terminal
-  useEffect(() => setScreenReader(readScreenReaderPref()), []);
-  useEffect(() => {
-    if (termRef.current) termRef.current.options.screenReaderMode = screenReader;
-  }, [screenReader]);
-  const toggleScreenReader = () => {
-    const next = !screenReader;
-    setScreenReader(next);
-    try {
-      localStorage.setItem(SR_PREF_KEY, next ? "1" : "0");
-    } catch {}
-    termRef.current?.focus();
-  };
-
   const retrying = status === "reconnecting" || status === "connecting";
   return (
-    <div className="panel flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 text-xs" style={{ color: "var(--muted)" }}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 text-xs" style={{ color: "var(--muted)" }}>
         <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true" className="flex gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-          </span>
-          терминал ·
           <span
             aria-hidden="true"
             className={"h-2 w-2 shrink-0 rounded-full " + (retrying ? "animate-pulse" : "")}
@@ -301,12 +292,12 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
           />
           <span data-testid="terminal-status" role="status">{statusText(status, attemptShown)}</span>
         </span>
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             className="btn px-2 py-0.5 text-xs"
             aria-pressed={screenReader}
-            onClick={toggleScreenReader}
+            onClick={() => { onToggleScreenReader(); termRef.current?.focus(); }}
             title="Выводит текст терминала в виде, который читает скринридер. Работает медленнее"
             data-testid="terminal-sr"
           >
@@ -319,7 +310,8 @@ export function Terminal({ sessionId, wsBase, onExit }: { sessionId: string; wsB
           )}
         </span>
       </div>
-      <div ref={hostRef} className="min-h-[460px] flex-1 bg-inset p-2 lg:min-h-0" data-testid="terminal" />
+      {/* In the stacked layout xterm's fitted rows must not grow the box that FitAddon measures. */}
+      <div ref={hostRef} tabIndex={-1} className="min-h-[460px] flex-1 bg-inset p-2 max-lg:[contain:size] lg:min-h-0" data-testid="terminal" />
       <div ref={exitRef} tabIndex={-1} className="border-t border-[var(--border)] px-3 py-1 text-[11px]" style={{ color: "var(--muted)" }}>
         Tab в терминале уходит в оболочку. Чтобы выйти с клавиатуры, дважды нажми Esc.
       </div>

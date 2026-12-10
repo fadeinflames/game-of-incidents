@@ -56,7 +56,7 @@ describe("readJson", () => {
   const json = (body: string) => post({ "content-type": "application/json" }, body);
 
   it("parses a small body", async () => {
-    const r = await readJson<{ a: number }>(json('{"a":1}'));
+    const r = await readJson(json('{"a":1}'));
     expect(r.ok && r.data.a).toBe(1);
   });
 
@@ -68,6 +68,11 @@ describe("readJson", () => {
 
   it("answers 400 for a body that is not JSON", async () => {
     const r = await readJson(json("{nope"));
+    expect(r.ok === false && r.response.status).toBe(400);
+  });
+
+  it.each(["null", "[]", "true", "2", '"text"'])("requires an object for API fields (%s)", async (raw) => {
+    const r = await readJson(json(raw));
     expect(r.ok === false && r.response.status).toBe(400);
   });
 });

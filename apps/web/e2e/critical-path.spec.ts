@@ -14,7 +14,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { zipSync } from "fflate";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
 
 const BASE = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE);
@@ -52,7 +52,8 @@ async function typeInTerminal(page: Page, text: string) {
 /** stop a leftover active session of the signed-in user (one active stand per user), e.g. from a failed previous run */
 async function stopActive(page: Page) {
   await page.goto("/history");
-  const running = page.getByRole("row").filter({ hasText: ACTIVE_ROW }).first();
+  await expect(page.getByTestId("history-page")).toBeVisible();
+  const running = page.locator("tbody tr:visible, [data-testid='history-session']:visible").filter({ hasText: ACTIVE_ROW }).first();
   if (await running.count()) {
     await running.getByRole("link").first().click();
     page.once("dialog", (d) => d.accept());
@@ -149,6 +150,28 @@ test.afterAll(async ({ browser }) => {
 // ---------------------------------------------------------------- public: no account needed
 
 test.describe("public", () => {
+  test("a signed-out training link keeps only its pathname through sign-in", async ({ page }) => {
+    const path = "/scenarios/nginx-502-upstream";
+    await page.goto(`${path}?private=discard`);
+    await expect(page).toHaveURL(`/login?next=${encodeURIComponent(path)}`);
+    await expect(page.getByTestId("scenario-detail")).toHaveCount(0);
+    const signup = page.getByRole("link", { name: "Зарегистрироваться" });
+    if (await signup.count()) {
+      await signup.click();
+      await expect(page).toHaveURL(`/register?next=${encodeURIComponent(path)}`);
+      await page.getByRole("link", { name: "Войти", exact: true }).click();
+      await expect(page).toHaveURL(`/login?next=${encodeURIComponent(path)}`);
+    }
+    if (USER && PASSWORD) {
+      await expect(page.locator("form[data-hydrated='true']")).toBeVisible();
+      await page.getByLabel("Имя пользователя").fill(USER);
+      await page.getByLabel("Пароль", { exact: true }).fill(PASSWORD);
+      await page.getByRole("button", { name: "Войти" }).click();
+      await expect(page).toHaveURL(path);
+      await expect(page.getByTestId("scenario-detail")).toBeVisible();
+    }
+  });
+
   test("an unknown page gets a Russian 404 with a way back", async ({ page }) => {
     const res = await page.goto("/no-such-page");
     expect(res?.status()).toBe(404);
@@ -181,11 +204,24 @@ test.describe("public", () => {
 
   test("the public pages fit a phone screen", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    for (const url of ["/", "/login", "/register"]) {
+    for (const url of ["/", "/login", "/register", "/changelog"]) {
       await page.goto(url);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `horizontal scroll on ${url}`).toBeLessThanOrEqual(0);
     }
+  });
+
+  test("the public release demo keeps the active terminal and links to each edition", async ({ page }) => {
+    await page.goto("/changelog");
+    const preview = page.getByRole("figure", { name: "Пример рабочей области" });
+    await preview.getByRole("button", { name: "Терминал 2" }).click();
+    await preview.getByRole("button", { name: "На всю ширину" }).click();
+    await expect(preview.locator("#preview-workspace")).toHaveAttribute("data-wide", "true");
+    await preview.getByRole("button", { name: "Вернуть бриф к результату проверки" }).click();
+    await expect(preview.locator("#preview-workspace")).toHaveAttribute("data-wide", "false");
+    await expect(preview).toContainText("tail -f");
+    await page.getByRole("link", { name: "9 декабря", exact: true }).click();
+    await expect(page).toHaveURL(/#2026-12-09$/);
   });
 
   test("anyone can register with a login and a password only", async ({ page }) => {
@@ -237,6 +273,25 @@ test.describe("player", () => {
 
     // terminal connects and shows a shell prompt for the on-call user
     await expect(page.getByTestId("terminal-status")).toHaveText("подключён");
+    await test.step("the player can resize the brief and terminal with the mouse and keyboard", async () => {
+      const divider = page.getByRole("separator", { name: "Ширина брифа" });
+      const briefWidth = () => page.locator("#brief").evaluate((el) => el.clientWidth);
+      const terminalWidth = () => page.getByTestId("terminal").evaluate((el) => el.clientWidth);
+      await divider.press("Home");
+      const narrowBrief = await briefWidth();
+      const wideTerminal = await terminalWidth();
+      const box = (await divider.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 80, y, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(briefWidth).toBeGreaterThan(narrowBrief + 32);
+      await expect.poll(terminalWidth).toBeLessThan(wideTerminal - 32);
+      await divider.press("Home");
+      await expect.poll(terminalWidth).toBe(wideTerminal);
+    });
     await typeInTerminal(page, "whoami");
     await expect(page.getByTestId("terminal")).toContainText("oncall");
 
@@ -251,10 +306,36 @@ test.describe("player", () => {
     await typeInTerminal(page, "sudo touch /usr/bin/evil");
     await expect(page.getByTestId("terminal")).toContainText("Read-only file system");
 
-    // check before fixing -> not solved
-    await page.getByTestId("check").click();
-    await expect(page.getByTestId("check-result")).toContainText("Не решено");
-    await expect(page.getByTestId("check-result")).toContainText("502");
+    await test.step("checking and reading the criteria leave the terminal at full height", async () => {
+      const terminalHeight = () => page.getByTestId("terminal").evaluate((el) => el.clientHeight);
+      const height = await terminalHeight();
+      await page.getByTestId("check").click();
+      const result = page.getByTestId("check-result");
+      const summary = result.locator("summary");
+      await expect(summary).toContainText("Не решено");
+      await expect(result.getByRole("list")).toBeHidden();
+      expect(await terminalHeight()).toBe(height);
+      await summary.press("Enter");
+      await expect(result.getByRole("list")).toBeVisible();
+      await expect(result.getByRole("list")).toContainText("502");
+      expect(await terminalHeight()).toBe(height);
+      await summary.getByText("Скрыть").click();
+      await expect(result.getByRole("list")).toBeHidden();
+      await page.getByTestId("check").click();
+      await expect(page.getByTestId("check-announce")).toContainText("Проверка 2.");
+      await expect(result.getByRole("list")).toBeHidden();
+      expect(await terminalHeight()).toBe(height);
+      if (await page.getByTestId("wide-terminal").isVisible()) {
+        const width = await page.getByTestId("terminal").evaluate((el) => el.clientWidth);
+        await page.getByTestId("wide-terminal").click();
+        await expect(page.getByRole("separator", { name: "Ширина брифа" })).toBeHidden();
+        expect(await page.getByTestId("terminal").evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+        await page.getByTestId("wide-result").click();
+        await expect(summary).toBeFocused();
+        await expect(page.getByTestId("terminal")).toContainText("oncall");
+        expect(await terminalHeight()).toBe(height);
+      }
+    });
 
     // hint level 1 is free
     await page.getByTestId("hint-1").click();
@@ -268,6 +349,7 @@ test.describe("player", () => {
     await expect(page.getByTestId("check-result")).toContainText("Решено");
     await expect(page.getByTestId("session-status")).toHaveText("решено");
     await expect(page.getByTestId("check-result")).toContainText("Баллы: 100");
+    await expect(page.getByTestId("check-result").getByRole("list")).toBeVisible();
 
     // debrief appears only after the session is over
     await expect(page.getByTestId("debrief")).toContainText("Что было сломано", { timeout: 20_000 });
@@ -278,12 +360,81 @@ test.describe("player", () => {
 
     // history has the row, and the catalogue remembers the solved scenario
     await page.goto("/history");
-    const row = page.getByRole("row").filter({ hasText: "Nginx отдаёт 502" }).first();
+    await page.getByTestId("history-search").fill("Nginx");
+    await page.getByTestId("history-outcome").selectOption("solved");
+    await page.getByTestId("history-filter").click();
+    await expect(page).toHaveURL(/outcome=solved/);
+    const row = page.locator("tbody tr:visible, [data-testid='history-session']:visible").filter({ hasText: "Nginx отдаёт 502" }).first();
     await expect(row).toContainText("решено");
-    await expect(row.getByTestId("history-retry")).toBeVisible();
+    await row.getByTestId("history-retry").click();
+    await expect(page.getByTestId("last-attempt")).toContainText("решено");
     await page.goto("/scenarios");
     await expect(page.getByTestId("scenario-nginx-502-upstream").getByTestId("progress-solved")).toContainText("решено");
     await expect(page.getByTestId("solved-count")).toContainText("решено");
+  });
+
+  test("terminal tabs keep their own shell and receive output while hidden", async ({ page }) => {
+    const shells: WebSocketRoute[] = [];
+    const closed: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/ws\/term\//, (socket) => {
+      shells.push(socket);
+      socket.onClose(() => closed.push(socket));
+      socket.onMessage((message) => {
+        const frame = JSON.parse(message.toString());
+        if (frame.type === "input") socket.send(Buffer.from(`input=${frame.data}\r\n`));
+        if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }));
+      });
+    });
+
+    await page.goto("/scenarios/nginx-502-upstream");
+    await page.getByTestId("start-session").click();
+    const tabs = page.getByRole("tablist", { name: "Терминалы" });
+    const tab = (id: number) => tabs.getByRole("tab", { name: `Терминал ${id}`, exact: true });
+    const panel = page.getByRole("tabpanel");
+    const add = page.getByRole("button", { name: "Открыть терминал" });
+    const connected = () => expect(panel.getByTestId("terminal-status")).toHaveText("подключён");
+    await connected();
+    await expect(tabs.getByRole("tab")).toHaveCount(1);
+    await panel.locator(".xterm-helper-textarea").press("x");
+    await expect(panel).toContainText("input=x");
+    await add.click();
+    await connected();
+    await expect(tab(2)).toHaveAttribute("aria-selected", "true");
+    await panel.locator(".xterm-helper-textarea").press("y");
+    await expect(panel).toContainText("input=y");
+    await expect(panel).not.toContainText("input=x");
+    await panel.getByTestId("terminal-sr").click();
+    await expect(panel.getByTestId("terminal-sr")).toHaveAttribute("aria-pressed", "true");
+    shells[0].send(Buffer.from("background log\r\n"));
+
+    await add.click();
+    await connected();
+    await expect(add).toBeDisabled();
+    await tab(3).press("Home");
+    await expect(tab(1)).toBeFocused();
+    await expect(panel.getByTestId("terminal-sr")).toHaveAttribute("aria-pressed", "true");
+    await expect(panel).toContainText("background log");
+    await expect(panel).toContainText("input=x");
+    await expect(panel).not.toContainText("input=y");
+    await tab(1).press("ArrowRight");
+    await expect(tab(2)).toBeFocused();
+    await expect(panel).toContainText("input=y");
+    expect(shells).toHaveLength(3);
+    expect(closed).toHaveLength(0);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const close = page.getByRole("button", { name: "Закрыть терминал 2" });
+    await tabs.scrollIntoViewIfNeeded();
+    for (const control of [tab(1), tab(2), tab(3), add, close]) await expect(control).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await close.click();
+    await expect(tab(2)).toHaveCount(0);
+    await expect(add).toBeEnabled();
+    await expect.poll(() => closed.length).toBe(1);
+    expect(closed[0]).toBe(shells[1]);
+    await tab(1).click();
+    await expect(panel).toContainText("background log");
+    await expect(panel.locator(".xterm-helper-textarea")).toBeFocused();
   });
 
   test("a second stand is refused while one is running", async ({ page }) => {
@@ -304,12 +455,30 @@ test.describe("player", () => {
   test("giving up opens the debrief and offers the way back", async ({ page }) => {
     await page.goto("/scenarios/nginx-502-upstream");
     await page.getByTestId("start-session").click();
+    await expect(page).toHaveURL(/\/sessions\//);
+    const sessionUrl = page.url();
+    await page.goto("/scenarios");
+    const phone = { width: 375, height: 812 };
+    await page.setViewportSize(phone);
+    await page.getByRole("link", { name: "Продолжить сессию" }).click();
+    await expect(page).toHaveURL(sessionUrl);
     await expect(page.getByTestId("session-status")).toHaveText("идёт", { timeout: 60_000 });
+    await expect(page.getByTestId("terminal-status")).toHaveText("подключён");
+    const terminalHeight = () => page.getByTestId("terminal").evaluate((el) => el.clientHeight);
+    const height = await terminalHeight();
+    expect(height).toBeLessThanOrEqual(phone.height);
+    await page.setViewportSize({ ...phone, width: 414 });
+    await page.setViewportSize(phone);
+    await page.getByRole("link", { name: "Бриф ↓" }).click();
+    await expect(page.locator("#brief summary").first()).toBeInViewport();
+    expect(await terminalHeight()).toBe(height);
     await expect(page.getByTestId("stop")).toHaveText("Сдаться и открыть разбор");
     page.once("dialog", (d) => d.accept());
     await page.getByTestId("stop").click();
     await expect(page.getByTestId("session-status")).toHaveText("остановлена");
     await expect(page.getByTestId("debrief")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("check")).toHaveCount(0);
+    await expect(page.getByTestId("restart")).toHaveAttribute("href", "/scenarios/nginx-502-upstream");
   });
 
   test("the catalogue has a heading, named filter groups and cards in lists", async ({ page }) => {
@@ -322,6 +491,33 @@ test.describe("player", () => {
     await chip.click();
     await expect(chip).toHaveAttribute("aria-pressed", "true");
     await expect(chip).toContainText("✓");
+  });
+
+  test("search combines a title, tag and other filters and can recover from an empty result", async ({ page }) => {
+    await page.goto("/scenarios");
+    const search = page.getByRole("searchbox", { name: "Поиск сценария" });
+    const nginx = page.getByTestId("scenario-nginx-502-upstream");
+    await search.pressSequentially("nginx");
+    await expect(search).toHaveValue("nginx");
+    await expect(page).toHaveURL(/q=nginx/);
+    await search.fill("ОТДАЕТ  #nginx");
+    await expect(nginx).toBeVisible();
+    await expect(page.getByTestId("scenario-disk-full")).toHaveCount(0);
+    await nginx.getByTestId("scenario-details").click();
+    await expect(page).toHaveURL(/\/scenarios\/nginx-502-upstream$/);
+    await page.goBack();
+    await expect(search).toHaveValue("ОТДАЕТ  #nginx");
+    await page.reload();
+    await expect(search).toHaveValue("ОТДАЕТ  #nginx");
+    await page.getByRole("button", { name: "Kubernetes", exact: true }).click();
+    await expect(nginx).toHaveCount(0);
+    await search.fill("заведомонетсовпадений");
+    await expect(page.getByText(/Сценариев с такими условиями нет/)).toBeVisible();
+    await page.getByRole("button", { name: "Сбросить фильтры" }).click();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await expect(nginx).toBeVisible();
+    await expect(page.getByTestId("scenario-disk-full")).toBeVisible();
   });
 
   test("the catalogue splits into authored and postmortem scenarios", async ({ page }) => {
@@ -358,6 +554,7 @@ test.describe("player", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     for (const url of ["/scenarios", "/history", "/author", "/scenarios/nginx-502-upstream"]) {
       await page.goto(url);
+      await expect(page.locator("main h1")).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `horizontal scroll on ${url}`).toBeLessThanOrEqual(0);
     }

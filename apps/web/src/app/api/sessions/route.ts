@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   if (!gate.ok) return tooMany(gate.retryAfterMs, "Слишком много запусков подряд.");
   const user = await getCurrentUser();
   if (!user) return unauthorized();
-  const json = await readJson<{ scenarioId?: string }>(req, { maxBytes: 16 * 1024 });
+  const json = await readJson(req, { maxBytes: 16 * 1024 });
   if (!json.ok) return json.response;
   const scenarioId = json.data.scenarioId;
   if (typeof scenarioId !== "string" || scenarioId.length < 10) return badRequest("Не указан сценарий");

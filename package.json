@@ -1,6 +1,6 @@
 {
   "name": "wom-platform",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Game of Incidents: a browser platform for incident training",
@@ -15,6 +15,15 @@
   ],
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "prisma": "^6.16.0"
+  },
+  "overrides": {
+    "@prisma/config@6.19.3": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.5"
+    }
   },
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",

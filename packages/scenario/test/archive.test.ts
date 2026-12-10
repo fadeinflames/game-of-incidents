@@ -9,12 +9,14 @@ const MB = 1024 * 1024;
 const yaml = strToU8("version: 2\n");
 
 let dir: string;
+let temp: string;
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), "wom-archive-test-"));
+  temp = mkdtempSync(path.join(os.tmpdir(), "wom-archive-test-"));
+  dir = path.join(temp, "unpacked");
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true });
 });
 
 /** flat zip: names are written verbatim, so traversal names survive */
@@ -167,6 +169,15 @@ describe("extractScenarioZip: rejected archives", () => {
   it("refuses a name that is both a file and a folder", () => {
     const z = zip({ "scenario.yaml": yaml, a: strToU8("file"), "a/b": strToU8("child") });
     expect(() => extractScenarioZip(z, dir)).toThrowError(ArchiveError);
+  });
+
+  it.each([0, 6] as const)("detects a damaged entry with the right length at compression level %s", (level) => {
+    const z = zip({ "scenario.yaml": yaml }, level);
+    const view = new DataView(z.buffer, z.byteOffset, z.byteLength);
+    const crcOffset = centralRecords(z)[0] + 16;
+    view.setUint32(crcOffset, view.getUint32(crcOffset, true) ^ 1, true);
+    expect(() => extractScenarioZip(z, dir)).toThrowError(/контрольная сумма файла: scenario.yaml/);
+    expect(written()).toEqual([]);
   });
 
   it("refuses encrypted entries and unknown compression methods", () => {

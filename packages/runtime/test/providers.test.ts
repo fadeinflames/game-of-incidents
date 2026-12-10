@@ -17,7 +17,10 @@ import {
   type SandboxSpec,
 } from "../src";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 const spec = (over: Partial<SandboxSpec> = {}): SandboxSpec => ({
   image: "wom-scenario/x:1",
@@ -211,7 +214,7 @@ function fakeDocker() {
   return { docker, calls, runner, created };
 }
 
-function kubernetes() {
+function kubernetes(adminKubeconfig = "apiVersion: v1\nkind: Config\n") {
   const fake = fakeDocker();
   const provider = new KubernetesRuntimeProvider(fake.docker as unknown as DockerRuntimeProvider, { kindBin: "kind", toolsImage: "wom-tools:test", clusterWaitSec: 60 });
   const kindCalls: { args: string[]; env: Record<string, string> }[] = [];
@@ -220,7 +223,7 @@ function kubernetes() {
     const a = args as string[];
     kindCalls.push({ args: a, env: (env as Record<string, string>) ?? {} });
     fake.calls.push(`kind:${a.slice(0, 2).join(" ")}`);
-    if (a[0] === "get" && a[1] === "kubeconfig") return { stdout: "apiVersion: v1\nkind: Config\n" };
+    if (a[0] === "get" && a[1] === "kubeconfig") return { stdout: adminKubeconfig };
     if (a[0] === "get" && a[1] === "clusters") return { stdout: clusters };
     return { stdout: "" };
   });
@@ -280,6 +283,87 @@ describe("KubernetesRuntimeProvider.create", () => {
 
   it("a spec without a cluster is refused", async () => {
     await expect(kubernetes().provider.create(spec())).rejects.toThrow(/spec.kubernetes/);
+  });
+
+  it("fails closed before creating a cluster when Chaos Mesh is requested without its runner image", async () => {
+    vi.stubEnv("WOM_CHAOS_RUNNER_IMAGE", "");
+    const { provider, fake, kindCalls } = kubernetes();
+    const kubernetesSpec = {
+      nodes: 1,
+      nodeImage: DEFAULT_NODE_IMAGE,
+      manifests: [],
+      images: [],
+      chaosMesh: true,
+      playerServiceAccount: { name: "trainee", namespace: "payments" },
+    };
+
+    await expect(provider.create(k8sSpec({ kubernetes: kubernetesSpec }))).rejects.toThrow(/configured runner/);
+
+    expect(fake.docker.createInternalNetwork).not.toHaveBeenCalled();
+    expect(fake.docker.create).not.toHaveBeenCalled();
+    expect(kindCalls).toEqual([]);
+  });
+
+  it("does not seed the admin kubeconfig into tools in restricted service account mode", async () => {
+    const adminToken = "ADMIN_KUBECONFIG_SENTINEL";
+    const playerToken = "PLAYER_SERVICE_ACCOUNT_SENTINEL";
+    const adminKubeconfig = `apiVersion: v1\nkind: Config\nusers:\n- name: admin\n  user:\n    token: ${adminToken}\n`;
+    const playerKubeconfig = `apiVersion: v1\nkind: Config\nusers:\n- name: player\n  user:\n    token: ${playerToken}\n`;
+    const { provider, fake } = kubernetes(adminKubeconfig);
+    fake.docker.runScript.mockImplementation(async (handle: SandboxHandle, script: string) => {
+      fake.runner.scripts.push({ handle, script });
+      if (script.includes("kubectl config view --raw")) {
+        return { exitCode: 0, stdout: playerKubeconfig, stderr: "", timedOut: false };
+      }
+      return fake.runner.result;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const handle = await provider.create(k8sSpec({
+      kubernetes: {
+        nodes: 1,
+        nodeImage: DEFAULT_NODE_IMAGE,
+        manifests: [{ name: "app.yaml", content: "kind: Namespace\n" }],
+        images: [],
+        playerServiceAccount: { name: "trainee", namespace: "payments" },
+      },
+    }));
+
+    const toolsScripts = fake.runner.scripts.filter(({ handle: target }) => target.containerId === "ctr-tools-1");
+    expect(handle.kubeconfig).toContain(adminToken); // retained by the provider for privileged runner work
+    expect(toolsScripts).toHaveLength(1);
+    expect(toolsScripts[0]!.script).toContain(playerToken);
+    expect(toolsScripts[0]!.script).not.toContain(adminToken);
+    expect(fake.runner.scripts.some(({ handle: target, script }) => target.containerId !== "ctr-tools-1" && script.includes(adminToken))).toBe(true);
+  });
+
+  it("uses WOM_CHAOS_RUNNER_IMAGE for Chaos Mesh installation", async () => {
+    vi.stubEnv("WOM_CHAOS_RUNNER_IMAGE", "registry.example.test/platform/chaos-runner:1.2.3");
+    const { provider, fake } = kubernetes();
+    fake.docker.runScript.mockImplementation(async (handle: SandboxHandle, script: string) => {
+      fake.runner.scripts.push({ handle, script });
+      if (script.includes("kubectl config view --raw")) {
+        return { exitCode: 0, stdout: "apiVersion: v1\nkind: Config\n", stderr: "", timedOut: false };
+      }
+      return fake.runner.result;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await provider.create(k8sSpec({
+      kubernetes: {
+        nodes: 1,
+        nodeImage: DEFAULT_NODE_IMAGE,
+        manifests: [],
+        images: [],
+        chaosMesh: true,
+        playerServiceAccount: { name: "trainee", namespace: "payments" },
+      },
+    }));
+
+    const install = fake.runner.scripts.find(({ script }) => script.includes("/usr/local/bin/install-chaos"));
+    expect(install).toBeDefined();
+    expect(fake.created.find(({ labels }) => labels[ROLE_LABEL] === "runner" && labels[SESSION_LABEL] === "abc123")?.image).toBe("registry.example.test/platform/chaos-runner:1.2.3");
+    expect(install!.handle.containerId).toBe("ctr-runner-2");
   });
 
   it("a failing step tears the half-built stand down (cluster, containers, network) and reports the failure", async () => {

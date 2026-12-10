@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   }
   if ("disabled" in user) return NextResponse.json({ error: `Учётная запись отключена за неактивность. ${contactUrl() ? "Напиши администратору." : NO_CONTACT_TEXT}` }, { status: 403 });
 
-  await createSession(user.id);
+  if (!(await createSession(user))) return unauthorized("Данные учётной записи изменились. Войди заново.");
   // only failed attempts count: the administrator's own logins (and repeated e2e runs) must not lock the account
   rateLimitRefund(accountKey);
   return NextResponse.json({ ok: true });

@@ -24,6 +24,7 @@ import { freshIp, jsonRequest } from "./helpers";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.createSession.mockResolvedValue(true);
   vi.spyOn(console, "warn").mockImplementation(() => {});
   delete process.env.REGISTRATION_ENABLED;
   delete process.env.REGISTRATIONS_PER_IP_PER_DAY;
@@ -95,6 +96,13 @@ describe("POST /api/auth/login", () => {
     expect(auth.createSession).toHaveBeenCalledTimes(15);
   });
 
+  it("requires a fresh login if the account changed while credentials were checked", async () => {
+    auth.loginUser.mockResolvedValue({ id: "u1" });
+    auth.createSession.mockResolvedValueOnce(false);
+    const res = await login(jsonRequest("/api/auth/login", credentials("alice-race")));
+    expect(res.status).toBe(401);
+  });
+
   it("refuses a request from another origin before looking at the body", async () => {
     const res = await login(jsonRequest("/api/auth/login", credentials("alice-csrf"), { origin: "https://evil.test", host: "web.test" }));
     expect(res.status).toBe(403);
@@ -114,7 +122,7 @@ describe("POST /api/auth/register", () => {
     auth.registerUser.mockResolvedValue({ id: "u1" });
     const res = await register(jsonRequest("/api/auth/register", body("newbie")));
     expect(res.status).toBe(200);
-    expect(auth.createSession).toHaveBeenCalledWith("u1");
+    expect(auth.createSession).toHaveBeenCalledWith({ id: "u1" });
   });
 
   it("answers a closed registration with 403", async () => {

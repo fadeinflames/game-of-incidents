@@ -1,0 +1,4 @@
+.cluster { --cover: url("./covers/cluster.webp"); }
+.guided { --cover: url("./covers/guided.webp"); }
+.network { --cover: url("./covers/network.webp"); }
+.host { --cover: url("./covers/host.webp"); }

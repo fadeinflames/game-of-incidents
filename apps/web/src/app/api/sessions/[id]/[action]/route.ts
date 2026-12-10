@@ -23,10 +23,10 @@ export async function POST(req: Request, ctx: Ctx) {
     return NextResponse.json(r.body, { status: r.status });
   }
   if (action === "hints") {
-    const json = await readJson<{ level?: number }>(req, { maxBytes: 4 * 1024 });
+    const json = await readJson(req, { maxBytes: 4 * 1024 });
     if (!json.ok) return json.response;
-    const level = Number(json.data.level);
-    if (!Number.isInteger(level) || level < 1 || level > 9) return badRequest("Уровень подсказки от 1 до 9");
+    const level = typeof json.data.level === "string" ? Number(json.data.level) : json.data.level;
+    if (typeof level !== "number" || !Number.isInteger(level) || level < 1 || level > 9) return badRequest("Уровень подсказки от 1 до 9");
     const r = await orchestrator(`/sessions/${sid}/hints/${level}`, { method: "POST", body: { userId: user.id } });
     return NextResponse.json(r.body, { status: r.status });
   }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { prisma } from "@wom/db";
 import { requireAdminPage } from "@/lib/admin";
+import { inactivityNotice } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
 import { AdminAction, ResetPassword } from "@/components/admin-actions";
 import { ShowMore, parseLimit } from "@/components/show-more";
@@ -42,7 +43,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
     <div>
       <h1 className="mb-1 text-2xl font-bold">Пользователи</h1>
       <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>
-        Активность — любой запрос под учёткой. Неактивные {process.env.INACTIVE_ACCOUNT_DAYS ?? 7} дней отключаются автоматически; здесь их можно включить обратно.
+        Активность — любой запрос под учётной записью. {inactivityNotice()} Здесь можно вернуть доступ отключённым пользователям.
       </p>
       <form method="get" className="mb-4 flex flex-wrap items-center gap-3 text-sm" data-testid="users-filter">
         <input

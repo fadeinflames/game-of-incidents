@@ -1,7 +1,7 @@
 // POST /api/import — accepts the v1 file (wom-games, text-only) or the v2 file produced by `wom scenario export`.
 // Admin only: scenarios are global on this platform (no user packs in slice 2).
 import { NextResponse } from "next/server";
-import { prisma, type PrismaClient } from "@wom/db";
+import { prisma } from "@wom/db";
 import { upsertImportRecord } from "@wom/db/import";
 import { ImportRecordError, importFileV1Schema, importFileV2Schema, v1Overwrites, v1ToImportRecord, type ImportRecord } from "@wom/scenario";
 import { getCurrentUser } from "@/lib/auth";
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   if (!user) return unauthorized();
   if (user.role !== "admin") return NextResponse.json({ error: "Только для администратора" }, { status: 403 });
 
-  const json = await readJson<{ version?: unknown }>(req, { maxBytes: 4 * 1024 * 1024 });
+  const json = await readJson(req, { maxBytes: 4 * 1024 * 1024 });
   if (!json.ok) return json.response;
 
   let records: ImportRecord[];
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
         const clash = v1Overwrites(records, existing);
         if (clash.length) throw new V1Overwrite(clash);
         const done: string[] = [];
-        for (const r of records) done.push((await upsertImportRecord(tx as unknown as PrismaClient, r)).slug);
+        for (const r of records) done.push((await upsertImportRecord(tx, r)).slug);
         return done;
       },
       { timeout: 60_000 },

@@ -1,0 +1,15 @@
+# Append to COMPOSE_FILE. Paths are relative to the main compose file.
+x-profiles: &profiles "blind-monitoring,redial-storm,silent-pager,zone-isolation"
+services:
+  orchestrator:
+    environment:
+      WOM_OBSERVABILITY_SLUGS: *profiles
+      WOM_OBSERVABILITY_ORIGIN: "${WOM_OBSERVABILITY_ORIGIN:?set public origin without trailing slash}"
+      WOM_CHAOS_RUNNER_IMAGE: wom-obs-chaos-runner:2.8.9
+      WOM_CHAOS_MESH_SLUGS: zone-isolation
+      MAX_OBSERVABILITY_SESSIONS: "2"
+    volumes:
+      - ./deploy/observability/profiles:/opt/wom-observability:ro
+  web:
+    environment:
+      WOM_OBSERVABILITY_SLUGS: *profiles

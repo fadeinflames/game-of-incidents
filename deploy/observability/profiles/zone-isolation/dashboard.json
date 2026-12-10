@@ -1,0 +1,48 @@
+{
+  "title": "Одна зона молчит",
+  "uid": "incident",
+  "tags": ["incident", "zone-isolation"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {"from": "now-30m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Доступность отчётов",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "targets": [{"refId": "A", "expr": "wom_incident_healthy", "legendFormat": "доступность"}],
+      "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "Сбои", "color": "red"}, "1": {"text": "Работает", "color": "green"}}}]}, "overrides": []},
+      "options": {"reduceOptions":{"calcs":["lastNotNull"],"fields":"","values":false},"colorMode":"background","graphMode":"none"},
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 0}
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Последние 10 запросов отчёта",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "targets": [{"refId": "A", "expr": "zone_report_requests_last_10", "legendFormat": "{{result}}"}],
+      "gridPos": {"h": 8, "w": 16, "x": 8, "y": 0}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Зона последнего запроса",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "targets": [{"refId": "A", "expr": "zone_report_route_east", "legendFormat": "восточная реплика"}],
+      "fieldConfig":{"defaults":{"mappings":[{"type":"value","options":{"-1":{"text":"Нет маршрута","color":"red"},"0":{"text":"Запад"},"1":{"text":"Восток"}}}]},"overrides":[]},
+      "options":{"reduceOptions":{"calcs":["lastNotNull"],"fields":"","values":false},"graphMode":"none"},
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 4}
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "События API отчётов",
+      "datasource": {"type": "loki", "uid": "logs"},
+      "targets": [{"refId": "A", "expr": "{source=\"reports-api\"}"}],
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 8}
+    }
+  ]
+}

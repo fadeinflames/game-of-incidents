@@ -1,0 +1,134 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: reports-api
+  namespace: zone-isolation
+  labels: {app: reports-api}
+spec:
+  selector: {app: reports-api}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reports-api
+  namespace: zone-isolation
+  labels: {app: reports-api}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: reports-api}
+  template:
+    metadata:
+      labels: {app: reports-api}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: reports-api
+          image: python:3.12-alpine
+          command: [python, -u, /app/app.py]
+          env: [{name: ROLE, value: api}]
+          ports: [{name: http, containerPort: 8080}]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 3, timeoutSeconds: 1}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 1}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: route, mountPath: /etc/report-route, readOnly: true}
+      volumes:
+        - {name: app, configMap: {name: zone-app}}
+        - {name: route, configMap: {name: report-route}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: report-store-west
+  namespace: zone-isolation
+  labels: {app: report-store, zone: west}
+spec:
+  selector: {app: report-store, zone: west}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-store-west
+  namespace: zone-isolation
+  labels: {app: report-store, zone: west}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: report-store, zone: west}
+  template:
+    metadata:
+      labels: {app: report-store, zone: west, topology.kubernetes.io/zone: west}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: store
+          image: python:3.12-alpine
+          command: [python, -u, /app/app.py]
+          env: [{name: ROLE, value: store}, {name: ZONE, value: west}]
+          ports: [{name: http, containerPort: 8080}]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 3, timeoutSeconds: 1}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 1}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: record, mountPath: /data, readOnly: true}
+      volumes:
+        - {name: app, configMap: {name: zone-app}}
+        - {name: record, configMap: {name: report-record}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: report-store-east
+  namespace: zone-isolation
+  labels: {app: report-store, zone: east}
+spec:
+  selector: {app: report-store, zone: east}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-store-east
+  namespace: zone-isolation
+  labels: {app: report-store, zone: east}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: report-store, zone: east}
+  template:
+    metadata:
+      labels: {app: report-store, zone: east, topology.kubernetes.io/zone: east}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: store
+          image: python:3.12-alpine
+          command: [python, -u, /app/app.py]
+          env: [{name: ROLE, value: store}, {name: ZONE, value: east}]
+          ports: [{name: http, containerPort: 8080}]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 3, timeoutSeconds: 1}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 1}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: record, mountPath: /data, readOnly: true}
+      volumes:
+        - {name: app, configMap: {name: zone-app}}
+        - {name: record, configMap: {name: report-record}}

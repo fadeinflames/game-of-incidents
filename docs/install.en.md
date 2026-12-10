@@ -2,6 +2,14 @@
 
 Русская версия, подробная: [runbook-prod-install.md](runbook-prod-install.md), раздел «Быстрый путь». This page is the English summary of the one-command install.
 
+## Optional monitoring
+
+The default setup loads 44 scenarios. Four scenarios support a separate Grafana, VictoriaMetrics and Loki stack per session. The fourth, `zone-isolation`, needs Chaos Mesh and is omitted from a fresh default install.
+
+1. After installing the platform, run `sh deploy/observability/prepare.sh` as the service user with the same Docker daemon and the built `wom-tools:dev` image. Budget an additional 832 MiB per monitoring stack, plus disk space for the images.
+2. Append `:deploy/observability/compose.yml` to the current `COMPOSE_FILE` in the host’s `.env`. Set `WOM_OBSERVABILITY_ORIGIN` to the public HTTPS origin without a trailing slash. Check with `docker compose config --quiet`.
+3. Wait for active sessions to finish. Redeploy with the updated Compose configuration and seed the catalogue. A previously hidden scenario stays hidden until an administrator publishes it again. Start a session and check Grafana access during and after the attempt. See the [stack guide](../deploy/observability/README.md) for details in Russian.
+
 ## What you need
 
 | | |

@@ -1,0 +1,129 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zone-isolation
+  labels:
+    app.kubernetes.io/part-of: zone-isolation
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: report-route
+  namespace: zone-isolation
+data:
+  primary: report-store-west
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: report-record
+  namespace: zone-isolation
+data:
+  report.json: |
+    {"report_id":"northstar-quarterly-204","revision":"7","title":"Региональный обзор поставок","period":"2026-Q3","body":{"orders_reviewed":1842,"late_deliveries":37,"median_days_to_ship":2.4,"largest_hub":"amber-field"}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zone-app
+  namespace: zone-isolation
+data:
+  app.py: |
+    import hashlib
+    import json
+    import os
+    import socket
+    import threading
+    import time
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.error import URLError
+    from urllib.request import urlopen
+
+    ROLE = os.environ.get("ROLE", "api")
+    ZONE = os.environ.get("ZONE", "")
+    ROUTE_FILE = "/etc/report-route/primary"
+    RECORD_FILE = "/data/report.json"
+    STORES = {"report-store-west": "http://report-store-west:8080",
+              "report-store-east": "http://report-store-east:8080"}
+    LOCK = threading.Lock()
+    REQUESTS = {"served": 0, "error": 0}
+
+    def emit(event, **fields):
+        record = {"ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                  "event": event, "service": ROLE, "pod": socket.gethostname(), **fields}
+        print(json.dumps(record, separators=(",", ":")), flush=True)
+
+    def read_route():
+        try:
+            value = open(ROUTE_FILE, encoding="ascii").read().strip()
+        except OSError:
+            return "invalid"
+        return value if value in STORES else "invalid"
+
+    def report_bytes():
+        with open(RECORD_FILE, "rb") as source:
+            return source.read()
+
+    def metrics():
+        with LOCK:
+            counts = dict(REQUESTS)
+        return ("# TYPE zone_report_requests_total counter\n" +
+                "\n".join(f'zone_report_requests_total{{result="{key}"}} {value}' for key, value in counts.items()) + "\n")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def send_bytes(self, status, body, content_type="application/json"):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == "/healthz":
+                return self.send_bytes(200, json.dumps({"ok": True, "role": ROLE, "zone": ZONE}).encode())
+            if path == "/metrics" and ROLE == "api":
+                return self.send_bytes(200, metrics().encode(), "text/plain; version=0.0.4")
+            if ROLE == "store" and path == "/internal/report":
+                body = report_bytes()
+                return self.send_bytes(200, body)
+            if ROLE == "api" and path == "/reports/latest":
+                route = read_route()
+                if route not in STORES:
+                    with LOCK: REQUESTS["error"] += 1
+                    emit("report_request", result="error", route="invalid", error="InvalidRoute")
+                    return self.send_bytes(503, b'{"error":"invalid_route"}')
+                try:
+                    with urlopen(STORES[route] + "/internal/report", timeout=1.5) as response:
+                        body = response.read(16 * 1024)
+                    report = json.loads(body)
+                    checksum = hashlib.sha256(body).hexdigest()
+                    with LOCK: REQUESTS["served"] += 1
+                    emit("report_request", result="served", route=route, report_id=report.get("report_id"),
+                         revision=report.get("revision"), sha256=checksum)
+                    return self.send_bytes(200, body)
+                except Exception as exc:
+                    with LOCK: REQUESTS["error"] += 1
+                    emit("report_request", result="error", route=route, error=type(exc).__name__)
+                    return self.send_bytes(503, b'{"error":"report_source_unavailable"}')
+            return self.send_bytes(404, b'{"error":"not_found"}')
+
+        def log_message(self, fmt, *args):
+            pass
+
+    def background_load():
+        while True:
+            time.sleep(5)
+            try:
+                with urlopen("http://127.0.0.1:8080/reports/latest", timeout=3) as response:
+                    response.read(16 * 1024)
+            except Exception:
+                pass
+
+    if __name__ == "__main__":
+        if ROLE == "api":
+            threading.Thread(target=background_load, daemon=True).start()
+        emit("service_ready", zone=ZONE or None)
+        ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

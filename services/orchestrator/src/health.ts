@@ -5,7 +5,7 @@ import { SessionStatus } from "@wom/db";
 import type { KubernetesState } from "@wom/runtime";
 
 /** why /health says ok:false; the names are stable, an alert can match on them */
-export type DegradedReason = "docker-down" | "reconciler-stale" | "failed-sessions-burst" | "kubernetes-unavailable";
+export type DegradedReason = "docker-down" | "reconciler-stale" | "failed-sessions-burst" | "kubernetes-unavailable" | "health-checks-unavailable";
 
 export type HealthChecks = {
   /** the sandbox daemon answered a ping within the timeout */

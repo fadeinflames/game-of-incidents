@@ -1,4 +1,5 @@
 import { prisma } from "@wom/db";
+import { enabledChaosSlugs } from "@wom/scenario";
 import { DockerRuntimeProvider, KubernetesRuntimeProvider, RuntimeRegistry } from "@wom/runtime";
 import { config, loggableConfig } from "./config";
 import { databasePool } from "./db-pool";
@@ -14,6 +15,7 @@ import { TerminalTokenStore } from "./terminal-tokens";
 import { AccountJanitor } from "./accounts";
 import { startRetention } from "./retention";
 import { SubmissionRunner } from "./submissions";
+import { ObservationManager } from "./observability";
 
 async function main() {
   logger.info({ config: loggableConfig() }, "effective configuration");
@@ -53,7 +55,16 @@ async function main() {
   const usedDiskPct = () => diskUsedPct(config.diskGuardPath);
   const egress = () => egressState(config.egressHeartbeatFile, config.egressHeartbeatMaxAgeSec);
 
+  const slugs = new Set((process.env.WOM_OBSERVABILITY_SLUGS ?? "").split(",").map(s => s.trim()).filter(Boolean));
+  const observations = slugs.size ? new ObservationManager(
+    docker.docker, runtime, prisma, process.env.WOM_OBSERVABILITY_DIR || "/opt/wom-observability",
+    slugs, process.env.WOM_OBSERVABILITY_ORIGIN || "http://localhost:3000",
+  ) : undefined;
   const sessions = new SessionService(prisma, runtime, {
+    observations,
+    observedSlugs: slugs,
+    maxObservabilitySessions: config.maxObservabilitySessions,
+    chaosSlugs: enabledChaosSlugs(process.env),
     maxSessionsPerUser: config.maxSessionsPerUser,
     maxSessionsGlobal: config.maxSessionsGlobal,
     maxK8sSessions: config.maxK8sSessions,
@@ -105,9 +116,13 @@ async function main() {
 
   // nothing is listening yet, so every REQUESTED/PROVISIONING/CHECKING row here was left behind by the previous process
   const recovered = await sessions.recoverAfterRestart();
+  const recoverMonitoring = () => observations?.reconcile().catch(() => logger.warn({}, "training monitoring sweep failed"));
+  await recoverMonitoring();
+  const observationSweep = observations ? setInterval(recoverMonitoring, 15_000).unref() : undefined;
   if (recovered.failed || recovered.requeued || recovered.checks) logger.info({ ...recovered }, "sessions recovered after a restart");
 
   const server = createServer({
+    observations,
     sessions,
     tokens,
     reconciler,
@@ -137,6 +152,7 @@ async function main() {
   // Sandboxes deliberately survive an orchestrator restart (live sessions keep running; the reconciler re-adopts them).
   // the sandboxes being destroyed in the background get a moment to finish; whatever is left is an orphan for the next process
   const stopServing = () => {
+    clearInterval(observationSweep);
     sessions.setDraining(true);
     reconciler.stop();
     janitor.stop();

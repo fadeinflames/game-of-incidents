@@ -2,29 +2,28 @@
 @import "@xterm/xterm/css/xterm.css";
 
 :root {
-  /* ink-blue base instead of neutral grey: the panels read as layers of one night-time console */
-  --bg: #0a0e17;
-  --panel: #121826;
-  --panel-2: #172033;
-  --border: #25314a;
+  --bg: #141617;
+  --panel: #1b1e1f;
+  --panel-2: #272a2b;
+  --border: #393d3e;
   /* the border of a control (input, chip, toggle): 3:1 and more against the panels, the decorative --border is not enough for WCAG 1.4.11 */
-  --border-strong: #5b6b8c;
+  --border-strong: #727879;
   /* height of the sticky app header; components/nav-height.tsx writes the measured value (it wraps to two rows on a phone) */
   --nav-h: 3.5rem;
-  --text: #e8ecf5;
-  --muted: #94a1ba;
-  --accent: #f0b429;
-  --accent-2: #fb923c;
-  --ok: #3ecf8e;
-  --bad: #ff6b6b;
+  --text: #f1f0e9;
+  --muted: #afb3b0;
+  --accent: #e9b75d;
+  --accent-2: #dba657;
+  --ok: #85c6a6;
+  --bad: #f59b8b;
   /* recessed surfaces: code, inputs, the terminal */
-  --inset: #080b13;
+  --inset: #101213;
   /* meaning colors: difficulty is a traffic light, the stand type has its own pair */
-  --junior: #34d399;
-  --middle: #fbbf24;
-  --senior: #fb7185;
-  --k8s: #38bdf8;
-  --linux: #a78bfa;
+  --junior: #85c6a6;
+  --middle: var(--accent);
+  --senior: #f59b8b;
+  --k8s: #9dc0d0;
+  --linux: #bfb1cc;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
   /* wheel segments: three of them are the palette's own signal colors */
@@ -78,16 +77,7 @@
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
 
-  /* two soft glows (indigo top-left, amber top-right) give the pages depth; they scroll with the page */
-  body {
-    background:
-      radial-gradient(900px 420px at 12% -8%, rgba(99, 102, 241, 0.16), transparent 62%),
-      radial-gradient(760px 380px at 96% -4%, rgba(240, 180, 41, 0.1), transparent 60%),
-      var(--bg);
-    background-repeat: no-repeat;
-  }
-
-  /* a link in running text may not differ from the text by colour alone (amber against the light text is 1.6:1, WCAG 1.4.1) */
+  /* Underlining keeps links recognizable inside paragraphs. */
   a {
     color: var(--accent);
     text-decoration: underline;
@@ -102,11 +92,32 @@
 }
 
 @layer components {
+  .brand-mark {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 4px;
+    background: var(--text);
+    color: var(--bg);
+    font: 700 1.125rem/1 var(--font-mono);
+  }
+
+  .scenario-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    color: var(--muted);
+    font: 400 .8125rem/1.5 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
   .panel {
-    background: linear-gradient(180deg, var(--panel-2), var(--panel) 70%);
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+    border-radius: 8px;
   }
 
   /* catalogue card: a colour bar on top (--tone is set inline per difficulty), lifts and glows on hover */
@@ -161,7 +172,6 @@
     height: 0.45rem;
     border-radius: 9999px;
     background: var(--tone, var(--muted));
-    box-shadow: 0 0 8px var(--tone, var(--muted));
   }
 
   /* small uppercase caption over a heading */
@@ -199,10 +209,10 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    border-radius: 8px;
+    border-radius: 6px;
     padding: 0.5rem 1rem;
-    font-weight: 600;
-    border: 1px solid var(--border);
+    font-weight: 550;
+    border: 1px solid var(--border-strong);
     background: var(--panel-2);
     color: var(--text);
     text-decoration: none; /* a link styled as a button */
@@ -210,12 +220,11 @@
     transition:
       background-color 0.12s,
       border-color 0.12s,
-      box-shadow 0.15s,
       transform 0.06s;
   }
   .btn:hover {
-    background: #1f2a42;
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+    background: var(--panel);
+    border-color: var(--muted);
   }
   .btn:active:not(:disabled) {
     transform: translateY(1px);
@@ -225,15 +234,13 @@
     cursor: not-allowed;
   }
   .btn-primary {
-    background: linear-gradient(135deg, #ffc94d, var(--accent) 45%, var(--accent-2));
-    color: #1a1000;
+    background: var(--accent);
+    color: var(--inset);
     border-color: transparent;
-    box-shadow: 0 6px 20px -8px rgba(240, 180, 41, 0.7);
   }
   .btn-primary:hover {
-    background: linear-gradient(135deg, #ffd978, #f7bf3a 45%, #ff9f5a);
+    background: color-mix(in srgb, var(--accent) 80%, white);
     border-color: transparent;
-    box-shadow: 0 8px 26px -8px rgba(251, 146, 60, 0.85);
   }
 
   /* text field; the focus ring comes from the global :focus-visible, here only the border follows it */
@@ -250,6 +257,8 @@
 
   /* the one table of the history and the admin lists */
   .table {
+    /* Keep absolutely positioned screen-reader labels inside the table's scroll area. */
+    position: relative;
     width: 100%;
     border-collapse: collapse;
     font-size: 0.875rem;
@@ -329,6 +338,10 @@
   .prose-wom li { margin: 0.3rem 0; line-height: 1.45; }
   .prose-wom code { font-family: var(--font-mono); background: var(--inset); padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.92em; white-space: pre-wrap; overflow-wrap: anywhere; }
   .prose-wom pre { background: var(--inset); padding: 0.75rem; border-radius: 8px; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.45; margin: 0.5rem 0; }
+  .md-code-block { min-width: 0; margin: 0.5rem 0; border-radius: 8px; background: var(--inset); }
+  .md-code-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; padding: 0.375rem 0.5rem 0; color: var(--muted); font-size: 0.75rem; }
+  .md-code-actions .btn { flex-shrink: 0; padding: 0.2rem 0.5rem; }
+  .prose-wom .md-code-block > pre { margin: 0; padding-top: 0.375rem; }
   .prose-wom pre.wrap code, .prose-wom pre code.language-bash { white-space: pre-wrap; overflow-wrap: anywhere; }
   .prose-wom a { overflow-wrap: anywhere; }
   .prose-wom pre code { background: none; padding: 0; font-size: inherit; white-space: pre; }
@@ -348,6 +361,19 @@
   .prose-wom th { color: var(--muted); font-weight: 600; font-size: 0.85em; }
   .prose-wom blockquote { border-left: 3px solid color-mix(in srgb, var(--accent) 60%, var(--border)); margin: 0.5rem 0; padding: 0.25rem 0.75rem; color: var(--muted); }
 }
+
+.skip-link {
+  position: fixed;
+  z-index: 50;
+  top: 0.5rem;
+  left: 0.5rem;
+  transform: translateY(calc(-100% - 1rem));
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--text);
+  padding: 0.6rem 1rem;
+}
+.skip-link:focus { transform: none; }
 
 /* xterm.css is unlayered and does not style its scrollbar */
 .xterm .xterm-viewport {

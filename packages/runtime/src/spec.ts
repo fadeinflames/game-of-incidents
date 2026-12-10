@@ -18,7 +18,7 @@ type EnvironmentCommon = {
 /** kubernetes only (ADR-0008): a kind cluster per session; `image` is then the tools image of the terminal */
 export type KubernetesEnvironment = EnvironmentCommon & {
   kind: "kubernetes";
-  cluster?: { nodes?: number; nodeImage?: string; workerLabels?: Record<string, string>[] };
+  cluster?: { nodes?: number; nodeImage?: string; workerLabels?: Record<string, string>[]; chaosMesh?: boolean; playerServiceAccount?: { name: string; namespace: string } };
   manifests?: { name: string; content: string }[];
   images?: string[];
 };
@@ -67,6 +67,8 @@ export function specFromEnvironment(env: Environment, sessionId: string, extraLa
       nodes: env.cluster?.nodes ?? 1,
       nodeImage: env.cluster?.nodeImage ?? DEFAULT_NODE_IMAGE,
       workerLabels: env.cluster?.workerLabels,
+      chaosMesh: env.cluster?.chaosMesh,
+      playerServiceAccount: env.cluster?.playerServiceAccount,
       manifests: env.manifests ?? [],
       images: env.images ?? [],
     };

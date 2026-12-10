@@ -25,7 +25,7 @@ export function findPython(): string | null {
   if (found !== undefined) return found;
   found = null;
   for (const cmd of ["python3", "python"]) {
-    const r = spawnSync(cmd, ["-c", "import sys; print(sys.version_info[0])"], { encoding: "utf8", timeout: 10_000 });
+    const r = spawnSync(/* turbopackIgnore: true */ cmd, ["-c", "import sys; print(sys.version_info[0])"], { encoding: "utf8", timeout: 10_000 });
     if (r.status === 0 && r.stdout.trim() === "3") {
       found = cmd;
       break;
@@ -55,7 +55,7 @@ export function pythonSyntaxIssues(dir: string): LintIssue[] {
   const files = pythonFiles(dir);
   const python = findPython();
   if (!files.length || !python) return [];
-  const r = spawnSync(python, ["-c", SCRIPT, ...files], { encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024 });
+  const r = spawnSync(/* turbopackIgnore: true */ python, ["-c", SCRIPT, ...files], { encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024 });
   if (r.status !== 0) return [{ level: "error", rule: "python-syntax", message: `the syntax check of ${path.basename(dir)} did not finish: ${(r.stderr || r.error?.message || "no output").trim().split("\n").pop()}` }];
   const bad = JSON.parse(r.stdout) as [string, number, string][];
   return bad.map(([file, line, msg]) => ({ level: "error", rule: "python-syntax", message: `${path.relative(dir, file).split(path.sep).join("/")}:${line}: ${msg}` }));

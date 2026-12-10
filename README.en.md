@@ -4,12 +4,13 @@
 
 Game of Incidents is a browser platform for incident training. You open a scenario, press **Run**, and get a terminal into an isolated, deliberately broken environment (a Linux host or your own Kubernetes cluster). You fix it and press **Check**. The grader looks at the result, not at the way you got there; after the fix you get a debrief with the reference solution.
 
-- **44 scenarios** (19 Linux, 25 Kubernetes on kind), twenty-two of them based on public postmortems of real incidents; seven junior ones have a tutorial copy that unlocks diagnostic stages one by one.
+- **45 scenarios** across Linux (19) and Kubernetes (26). Of these, 22 are based on public incident reports. Seven have a guided version with step-by-step hints.
+- A default installation loads 44 scenarios. The [optional monitoring stack](docs/install.en.md#optional-monitoring) adds a Kubernetes network failure using Chaos Mesh and gives four scenarios per-session Grafana dashboards with metrics and logs.
 - **Real environments, not quizzes**: every session gets its own sandbox (a hardened rootless Docker container, or a kind cluster per session).
 - **Self-hosted**: one command installs the whole platform on a clean Debian 13 or Ubuntu 24.04 host.
 - **Open scenarios**: a scenario is a folder (`scenario.yaml`, brief, debrief, `break.sh`, `check.sh`, `solve.sh`); you can write your own and submit it through the web UI or a pull request.
 
-Status: before 1.0. The UI and most documentation are in Russian; this file, [CONTRIBUTING.en.md](CONTRIBUTING.en.md), [SECURITY.en.md](SECURITY.en.md) and [docs/install.en.md](docs/install.en.md) are the English entry points.
+[Release 1.0.0](CHANGELOG.md). The UI and most documentation are in Russian; this file, [CONTRIBUTING.en.md](CONTRIBUTING.en.md), [SECURITY.en.md](SECURITY.en.md) and [docs/install.en.md](docs/install.en.md) are the English entry points.
 
 > **Security warning.** The platform runs untrusted player actions. In Kubernetes scenarios the player is cluster-admin of a kind cluster whose nodes are privileged containers in the same rootless Docker daemon as the platform. Install it on a dedicated host or VM and read [SECURITY.en.md](SECURITY.en.md) before opening registration to strangers.
 

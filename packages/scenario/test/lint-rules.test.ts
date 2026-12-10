@@ -102,6 +102,23 @@ describe("image sources", () => {
   });
 
   it.each([
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.9",
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-daemon:v2.8.9",
+  ])("allows only the pinned Chaos Mesh image %s", (image) => {
+    expect(rules(k8s([image]), "error")).toEqual([]);
+  });
+
+  it.each([
+    ["a previous version", "cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.8"],
+    ["a floating tag", "cr.chaos-mesh.dev/chaos-mesh/chaos-daemon:latest"],
+    ["a different image name", "cr.chaos-mesh.dev/chaos-mesh/chaos-controller:v2.8.9"],
+    ["a different registry", "registry.example.test/chaos-mesh/chaos-mesh:v2.8.9"],
+    ["a digest appended to the allowed tag", `cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.9@sha256:${"a".repeat(64)}`],
+  ])("rejects Chaos Mesh image refs outside the pinned allowlist: %s", (_label, image) => {
+    expect(rules(k8s([image]), "error")).toContain("image-registry");
+  });
+
+  it.each([
     ["another scenario behind the Docker Hub host", "docker.io/wom-scenario/another:dev"],
     ["a platform image", "wom-tools:dev"],
     ["a platform image behind the Docker Hub host", "docker.io/library/wom-egress-guard:dev"],

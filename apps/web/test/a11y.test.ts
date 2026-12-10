@@ -4,10 +4,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScenariosView, type ScenarioCard } from "@/components/scenarios-view";
-import { CollapsibleDoc, StartupProgress, Timers, TtlWarning } from "@/components/session-view";
+import { CollapsibleDoc, SessionView, StartupProgress, Timers, TtlWarning } from "@/components/session-view";
 import type { PlayerSession } from "@/lib/orchestrator";
 
 const SRC = path.resolve(__dirname, "../src");
+vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => null }));
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -53,7 +54,7 @@ const card = (over: Partial<ScenarioCard>): ScenarioCard => ({
 describe("catalogue", () => {
   const html = renderToStaticMarkup(
     createElement(ScenariosView, {
-      scenarios: [card({}), card({ id: "2", slug: "disk-full", title: "Диск заполнен", difficulty: "MIDDLE" })],
+      scenarios: [card({}), card({ id: "2", slug: "disk-full", title: "Диск заполнен", difficulty: "MIDDLE", kind: "kubernetes", tags: ["nginx", "tutorial"] })],
       capacity: null,
     }),
   );
@@ -78,9 +79,32 @@ describe("catalogue", () => {
     expect(html.match(/<li[\s>]/g)?.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("tells the identical Подробнее links apart", () => {
-    expect(html).toContain("Подробнее<span class=\"sr-only\">: Nginx отдаёт 502</span>");
-    expect(html).toContain("Подробнее<span class=\"sr-only\">: Диск заполнен</span>");
+  it("names each scrollable list and keeps one link per incident", () => {
+    expect(html).toContain('aria-label="Сценарии Junior"');
+    expect(html).toContain('aria-label="Сценарии Middle"');
+    expect(html.match(/href="\/scenarios\/nginx-502"/g)).toHaveLength(1);
+    expect(html).not.toContain('data-testid="carousel-next-JUNIOR"');
+  });
+
+  it("connects the mobile disclosure to the filter controls", () => {
+    expect(html).toContain('aria-controls="scenario-filter-options"');
+    expect(html).toContain('id="scenario-filter-options"');
+  });
+
+  it("only offers stand type when both scenarios otherwise have the same facets", () => {
+    const first = card({ difficulty: "MIDDLE", origin: "postmortem" });
+    const second = { ...first, id: "2", slug: "second", kind: "kubernetes" as const };
+    const small = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [first, second], capacity: null }));
+    expect(small).toContain('role="group" aria-label="Тип стенда"');
+    for (const group of ["Уровень", "Формат", "Происхождение"]) expect(small).not.toContain(`role="group" aria-label="${group}"`);
+    const single = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [first], capacity: null }));
+    expect(single).not.toContain('data-testid="catalog-filters-toggle"');
+    expect(single).toContain('id="scenario-search"');
+  });
+
+  it("names each link with its incident title", () => {
+    expect(html).toMatch(/<a[^>]*href="\/scenarios\/nginx-502"[^>]*>Nginx отдаёт 502<\/a>/);
+    expect(html).toMatch(/<a[^>]*href="\/scenarios\/disk-full"[^>]*>Диск заполнен<\/a>/);
   });
 
   it("does not repeat a tag twice on a card (a repeated tag would also be a duplicate key)", () => {
@@ -105,6 +129,33 @@ const session = (over: Partial<PlayerSession> = {}): PlayerSession => ({
   result: null,
   lastError: null,
   ...over,
+});
+
+describe("session actions", () => {
+  const render = (status: PlayerSession["status"], isPublished = true) => renderToStaticMarkup(createElement(SessionView, {
+    initial: session({ status }),
+    scenario: {
+      slug: "case", title: "Сбой", difficulty: "MIDDLE", durationMin: 20, isPublished,
+      brief: { preamble: "Бриф", sections: [] }, reference: null, guide: [],
+      hints: [{ level: 1, penalty: 5 }], startup: { kind: "container", expectedSec: 5, note: null },
+    },
+    openedHints: {}, debrief: null, sources: [], serverNow: NOW, wsBase: "", contactUrl: null,
+  }));
+
+  it("does not offer another check or a paid hint when another tab is grading", () => {
+    const html = render("CHECKING");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="check"[^>]*>Проверяем…/);
+    expect(html).not.toContain('data-testid="hint-1"');
+    expect(render("RUNNING")).toContain('data-testid="hint-1"');
+  });
+
+  it("only offers a repeat from a finished session if the scenario can still be opened", () => {
+    expect(render("FINISHED")).toContain('data-testid="restart"');
+    const html = render("EXPIRED", false);
+    expect(html).not.toContain('data-testid="restart"');
+    expect(html).not.toContain('data-testid="check"');
+    expect(html).toContain('href="/scenarios"');
+  });
 });
 
 describe("session clocks", () => {

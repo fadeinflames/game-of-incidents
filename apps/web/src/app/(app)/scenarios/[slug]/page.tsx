@@ -2,16 +2,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@wom/db";
-import { parseScenarioContext, parseSources, sourceAttributions, TUTORIAL_SUFFIX } from "@wom/scenario";
-import { requireUser } from "@/lib/auth";
+import { parseScenarioContext, parseSources, sourceAttributions, splitSections, TUTORIAL_SUFFIX } from "@wom/scenario";
+import { getCurrentUser, requireUser } from "@/lib/auth";
 import { ACTIVE_SESSION_STATUSES } from "@/lib/admin";
-import { DIFFICULTY, FINAL_SESSION_STATUSES } from "@/lib/labels";
+import { DIFFICULTY, FINAL_SESSION_STATUSES, SESSION_STATUS } from "@/lib/labels";
+import { formatDateTime } from "@/lib/format";
 import { getCapacity } from "@/lib/capacity";
-import { DIFFICULTY_TONE, KIND_TONE, TUTORIAL_TONE, tone } from "@/lib/tones";
+import { isObservabilityScenario } from "@/lib/observability";
 import { ProgressBadge, type Progress } from "@/components/progress-badge";
+import { Markdown } from "@/components/markdown";
 import { StartButton } from "@/components/start-button";
+import { scenarioCover } from "@/components/scenario-cover";
 import { parseEnvironment, parseHints } from "../../scenario-json";
-
+import styles from "./briefing.module.css";
 
 function startupText(sec: number) {
   if (sec < 10) return "несколько секунд";
@@ -20,6 +23,7 @@ function startupText(sec: number) {
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  if (!(await getCurrentUser())) return {};
   const { slug } = await params;
   const s = await prisma.scenario.findUnique({ where: { slug }, select: { title: true, isPublished: true } });
   return s?.isPublished ? { title: s.title } : {};
@@ -32,13 +36,14 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
   const { slug } = await params;
   const s = await prisma.scenario.findUnique({
     where: { slug },
-    select: { id: true, slug: true, title: true, summary: true, type: true, difficulty: true, durationMin: true, tags: true, isPublished: true, contextJson: true, hintsJson: true, environmentJson: true, sourcesJson: true },
+    select: { id: true, slug: true, title: true, summary: true, briefMd: true, type: true, difficulty: true, durationMin: true, tags: true, isPublished: true, contextJson: true, hintsJson: true, environmentJson: true, sourcesJson: true },
   });
   const env = s ? parseEnvironment(s.environmentJson) : null;
   if (!s || !s.isPublished || !env) notFound();
 
   const isK8s = env.kind === "kubernetes";
   const ctx = parseScenarioContext(s.contextJson);
+  const handout = splitSections(s.briefMd ?? "").sections.find(({ title }) => title === "Памятка дежурного");
   const hints = parseHints(s.hintsJson);
   const startupSec = env.startup?.expectedSec ?? (isK8s ? 60 : 5);
   const ttlMin = env.ttlMin ?? 45;
@@ -48,7 +53,7 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
   const basedOn = sourceAttributions(s.sourcesJson);
 
   const twinSlug = s.slug.endsWith(TUTORIAL_SUFFIX) ? s.slug.slice(0, -TUTORIAL_SUFFIX.length) : s.slug + TUTORIAL_SUFFIX;
-  const [twin, active, capacity, solvedBest, triedCount] = await Promise.all([
+  const [twin, active, capacity, solvedBest, lastAttempt] = await Promise.all([
     prisma.scenario.findFirst({ where: { slug: twinSlug, isPublished: true }, select: { slug: true } }),
     prisma.trainingSession.findFirst({
       where: { userId: user.id, status: { in: [...ACTIVE_SESSION_STATUSES] } },
@@ -56,127 +61,135 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
     }),
     getCapacity(),
     prisma.trainingSession.aggregate({ where: { userId: user.id, scenarioId: s.id, status: "FINISHED" }, _count: { _all: true }, _max: { score: true } }),
-    prisma.trainingSession.count({ where: { userId: user.id, scenarioId: s.id, status: { in: [...FINAL_SESSION_STATUSES] } } }),
+    prisma.trainingSession.findFirst({
+      where: { userId: user.id, scenarioId: s.id, status: { in: [...FINAL_SESSION_STATUSES] } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { id: true, status: true, createdAt: true, score: true, checkAttempts: true },
+    }),
   ]);
-  const progress: Progress | null = solvedBest._count._all > 0 ? { state: "solved", score: solvedBest._max.score } : triedCount > 0 ? { state: "tried", score: null } : null;
+  const progress: Progress | null = solvedBest._count._all > 0 ? { state: "solved", score: solvedBest._max.score } : lastAttempt ? { state: "tried", score: null } : null;
   const full = capacity ? capacity.all.active >= capacity.all.max || (isK8s && capacity.kubernetes.active >= capacity.kubernetes.max) : false;
 
   return (
-    <div className="mx-auto max-w-5xl" data-testid="scenario-detail">
-      <p className="mb-3 text-sm">
-        <Link href="/scenarios">← Все сценарии</Link>
+    <div data-testid="scenario-detail">
+      <p className="mb-5 text-sm">
+        <Link href="/scenarios" className="text-muted hover:text-fg">← Все сценарии</Link>
       </p>
-      <div className="grid gap-5 md:grid-cols-[1fr_300px]">
-        <section className="panel tile p-6" style={tone(DIFFICULTY_TONE[s.difficulty])}>
-          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            <span className="pill pill-dot">{DIFFICULTY[s.difficulty]}</span>
-            <span className="pill" style={tone(KIND_TONE[isK8s ? "kubernetes" : "container"])}>
-              {isK8s ? "Kubernetes" : "Linux‑хост"}
-            </span>
-            {isTutorial && (
-              <span className="pill" style={tone(TUTORIAL_TONE)}>
-                🎓 учебный
-              </span>
-            )}
+      <div className={styles.layout}>
+        <header className={styles.heading}>
+          <h1>{s.title}</h1>
+          <div className="scenario-meta mt-4">
+            <span>{isK8s ? "Kubernetes" : "Linux‑хост"}</span>
+            <span aria-hidden="true">·</span>
+            <span><span aria-hidden="true">≈</span><span className="sr-only">На решение около </span>{s.durationMin} мин</span>
+            <span aria-hidden="true">·</span>
+            <span>{DIFFICULTY[s.difficulty]}</span>
+            {isTutorial && <><span aria-hidden="true">·</span><span>Учебный</span></>}
             <ProgressBadge progress={progress} />
           </div>
-          <h1 className="text-3xl font-extrabold leading-tight">{s.title}</h1>
-          <p className="mt-3 leading-relaxed">{s.summary}</p>
+          <p className={styles.summary}>{s.summary}</p>
+          {lastAttempt && (
+            <section aria-label="Последняя попытка" className={styles.attempt} data-testid="last-attempt">
+              <div>
+                <h2>Последняя попытка <time dateTime={lastAttempt.createdAt.toISOString()}>{formatDateTime(lastAttempt.createdAt)}</time></h2>
+                <p>
+                  {SESSION_STATUS[lastAttempt.status]}
+                  {lastAttempt.score != null && <> · {lastAttempt.score} из 100</>}
+                  {lastAttempt.checkAttempts > 0 && <> · проверок {lastAttempt.checkAttempts}</>}
+                </p>
+              </div>
+              <Link href={`/sessions/${lastAttempt.id}`} prefetch={false}>
+                {lastAttempt.status === "FAILED" ? "Открыть итоги" : "Открыть разбор"} <span aria-hidden="true">→</span>
+              </Link>
+            </section>
+          )}
+          {handout?.md && <a className="mt-3 inline-block text-sm" href="#handout">Открыть памятку дежурного ↓</a>}
+        </header>
 
+        <aside id="session-actions" className={styles.launch} aria-label="Параметры и запуск тренировки">
+          <div aria-hidden="true" className={`${styles.cover} ${scenarioCover(s.tags, isK8s ? "kubernetes" : "container")}`} />
+          <h2>Перед запуском</h2>
+          <dl className={styles.specs}>
+            <Row k="Тема" v={s.type} />
+            <Row k="Подъём" v={startupText(startupSec)} />
+            <Row k="Стенд живёт" v={`${ttlMin} мин`} />
+              {isObservabilityScenario(s.slug) && <Row k="Наблюдаемость" v="Grafana с метриками и логами на время сессии" />}
+            <Row k="Подсказки" v={hints.length ? hints.map((h) => (h.penalty ? `−${h.penalty}` : "бесплатно")).join(", ") : "нет"} />
+          </dl>
+          {env.startup?.note && <p className="mt-3 text-xs text-muted">{env.startup.note}</p>}
+          <div className="mt-5">
+            {active ? (
+              <div className="flex flex-col gap-3 text-sm" data-testid="active-session-note">
+                <p>У тебя уже идёт сессия <strong>«{active.scenario.title}»</strong>. Одновременно можно держать один стенд.</p>
+                <Link className="btn btn-primary justify-center" href={`/sessions/${active.id}`}>
+                  Вернуться к сессии
+                </Link>
+              </div>
+            ) : (
+              <>
+                <StartButton scenarioId={s.id} />
+                <p className="mt-3 text-xs leading-relaxed" style={{ color: full ? "var(--bad)" : "var(--muted)" }} data-testid="start-note">
+                  {full
+                    ? "Сейчас все слоты заняты. При попытке запуска появится оценка времени ожидания."
+                    : "Таймер начнётся, когда окружение будет готово. Во время запуска стенд можно остановить."}
+                </p>
+              </>
+            )}
+          </div>
+        </aside>
+
+        <div className={styles.body}>
           {(ctx.infra || ctx.setup || ctx.time || (ctx.services?.length ?? 0) > 0) && (
-            <>
-              <h2 className="mt-6 text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
-                Обстановка
-              </h2>
-              <dl className="mt-2 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[120px_1fr]">
+            <section>
+              <h2>Обстановка</h2>
+              <dl className={styles.context}>
                 {ctx.time && <Row k="Когда" v={ctx.time} />}
                 {ctx.infra && <Row k="Где" v={ctx.infra} />}
                 {(ctx.services?.length ?? 0) > 0 && <Row k="Сервисы" v={ctx.services!.join(", ")} />}
                 {ctx.setup && <Row k="Что было до" v={ctx.setup} />}
               </dl>
-            </>
+            </section>
           )}
 
-          <h2 className="mt-6 text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
-            Как это устроено
-          </h2>
-          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed">
-            <li>По кнопке «Запустить» для тебя поднимается отдельный стенд, уже сломанный. Таймер пойдёт, когда стенд будет готов.</li>
-            <li>В браузере откроется терминал и бриф: что известно, что нужно починить и какие есть ограничения.</li>
-            <li>«Проверить» оценивает результат, а не способ. Пока не решено, проверять можно сколько угодно раз.</li>
-            <li>Когда проверка пройдена, сессия завершается и стенд удаляется. То же будет, если нажать «Сдаться»: откроется разбор с эталонным решением.</li>
-          </ol>
-          {isTutorial && (
-            <p className="mt-3 text-sm" style={{ color: "var(--muted)" }}>
-              В учебной версии есть панель «Нужна помощь?»: этапы диагностики открываются по одному и объясняют, зачем нужна каждая команда.
-            </p>
+          {handout?.md && (
+            <section id="handout" aria-labelledby="handout-title" className="min-w-0 scroll-mt-4">
+              <h2 id="handout-title">{handout.title}</h2>
+              <div className="prose-wom mt-2 text-sm [&_td_code]:whitespace-normal">
+                <Markdown>{handout.md}</Markdown>
+              </div>
+            </section>
           )}
-          {twin && (
-            <p className="mt-3 text-sm">
-              {isTutorial ? "Уже уверенно чувствуешь себя в теме? " : "Нужна поддержка по шагам? "}
-              <Link href={`/scenarios/${twin.slug}`} data-testid="scenario-twin">
-                {isTutorial ? "Открыть обычную версию без этапов помощи" : "Открыть учебную версию с этапами помощи"}
-              </Link>
-            </p>
-          )}
-        </section>
 
-        <aside className="flex flex-col gap-4">
-          <div className="panel p-5">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
-              <Row k="Стенд" v={isK8s ? "Kubernetes" : "Linux‑хост"} />
-              <Row k="Тема" v={s.type} />
-              <Row k="На решение" v={`около ${s.durationMin} мин`} />
-              <Row k="Подъём" v={startupText(startupSec)} />
-              <Row k="Стенд живёт" v={`${ttlMin} мин`} />
-              <Row k="Подсказки" v={hints.length ? hints.map((h) => (h.penalty ? `−${h.penalty}` : "бесплатно")).join(", ") : "нет"} />
-            </dl>
-            {env.startup?.note && (
-              <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
-                {env.startup.note}
+          {fromPostmortem && (
+            <section data-testid="based-on">
+              <h2>По мотивам реального инцидента</h2>
+              {basedOn.length > 0 && <ul className="mt-2 text-sm">{basedOn.map((b) => <li key={b}>{b}</li>)}</ul>}
+              <p className="mt-2 text-xs text-muted">Ссылка на оригинальный разбор откроется после сессии. В нём названа причина сбоя.</p>
+            </section>
+          )}
+          <section>
+            <h2>Как это устроено</h2>
+            <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-sm leading-relaxed marker:text-muted">
+              <li>По кнопке «Запустить» для тебя поднимается отдельный стенд, уже сломанный. Таймер пойдёт, когда стенд будет готов.</li>
+              <li>В браузере откроется терминал и бриф: что известно, что нужно починить и какие есть ограничения.</li>
+              <li>«Проверить» оценивает результат, а не способ. Пока не решено, проверять можно сколько угодно раз.</li>
+              <li>Когда проверка пройдена, сессия завершается и стенд удаляется. То же будет, если нажать «Сдаться»: откроется разбор с эталонным решением.</li>
+            </ol>
+            {isTutorial && (
+              <p className="mt-3 text-sm" style={{ color: "var(--muted)" }}>
+                В учебной версии есть панель «Нужна помощь?»: этапы диагностики открываются по одному и объясняют, зачем нужна каждая команда.
               </p>
             )}
-            {fromPostmortem && (
-              <div className="mt-3 border-t border-[var(--border)] pt-3 text-sm" data-testid="based-on">
-                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
-                  По мотивам реального инцидента
-                </p>
-                {basedOn.length > 0 && (
-                  <ul className="mt-1.5 space-y-0.5">
-                    {basedOn.map((b) => (
-                      <li key={b}>{b}</li>
-                    ))}
-                  </ul>
-                )}
-                <p className="mt-1.5 text-xs" style={{ color: "var(--muted)" }}>
-                  Ссылка на оригинальный разбор откроется после конца сессии: в нём названа причина.
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="panel p-5">
-            {active ? (
-              <div className="flex flex-col gap-3 text-sm" data-testid="active-session-note">
-                <p>
-                  У тебя уже идёт сессия: <strong>{active.scenario.title}</strong>. Одновременно можно держать один стенд.
-                </p>
-                <Link className="btn btn-primary justify-center" href={`/sessions/${active.id}`} style={{ textDecoration: "none" }}>
-                  Вернуться к сессии
+            {twin && (
+              <p className="mt-3 text-sm">
+                {isTutorial ? "Уже уверенно чувствуешь себя в теме? " : "Нужна поддержка по шагам? "}
+                <Link href={`/scenarios/${twin.slug}`} data-testid="scenario-twin">
+                  {isTutorial ? "Открыть обычную версию без этапов помощи" : "Открыть учебную версию с этапами помощи"}
                 </Link>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <StartButton scenarioId={s.id} />
-                <p className="text-xs" style={{ color: full ? "var(--bad)" : "var(--muted)" }} data-testid="start-note">
-                  {full
-                    ? "Сейчас все слоты заняты: запуск вернёт отказ с оценкой, когда освободится ближайший."
-                    : `Стенд поднимется за ${startupText(startupSec)}. Передумаешь во время подъёма: кнопка «Остановить» на странице сессии всё отменит.`}
-                </p>
-              </div>
+              </p>
             )}
-          </div>
-        </aside>
+          </section>
+        </div>
       </div>
     </div>
   );

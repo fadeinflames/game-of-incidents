@@ -16,6 +16,7 @@ cat > "$TMP/bin/docker" <<FAKE
 #!/usr/bin/env bash
 env > "$TMP/docker-env"
 printf -- '-- fake dump\n'
+if [ -z "\${FAKE_NO_SCHEMA:-}" ]; then printf 'CREATE TABLE public."User" (id text);\n'; fi
 for i in \$(seq 1 40); do echo "INSERT INTO t VALUES (\$i);"; done
 printf -- '-- PostgreSQL database dump complete\n'
 FAKE
@@ -42,4 +43,25 @@ echo "pre-deploy prefix"
 out=$(PATH="$TMP/bin:$PATH" BACKUP_PREFIX=pre-deploy- BACKUP_KEEP=1 bash "$TMP/tree/deploy/backup.sh" 2>&1); rc=$?
 assert_eq "prefixed backup succeeds" 0 $rc
 assert_contains "prefixed name" "$out" "pre-deploy-wom-"
+
+echo "a dump without the platform schema is not a restorable platform backup"
+out=$(FAKE_NO_SCHEMA=1 PATH="$TMP/bin:$PATH" DOCKER_HOST=unix:///nonexistent bash "$TMP/tree/deploy/backup.sh" 2>&1); rc=$?
+assert_eq "schema-less dump fails" 1 $rc
+assert_contains "schema-less failure is explained" "$out" "platform schema"
+
+for keep in 0 00 -1 bad; do
+  out=$(PATH="$TMP/bin:$PATH" BACKUP_KEEP=$keep bash "$TMP/tree/deploy/backup.sh" 2>&1); rc=$?
+  assert_eq "BACKUP_KEEP=$keep fails before rotation" 1 "$rc"
+  assert_contains "bad retention is explained" "$out" "BACKUP_KEEP must be a positive integer"
+done
+if [ -s "$dump" ] && [ -s "$TMP/backups/wom-2020-01-01-0000.sql.gz" ]; then pass "invalid retention preserves existing backups"; else fail "invalid retention preserves existing backups"; fi
+
+spaced="$TMP/backup history"
+mkdir "$spaced"
+touch -t 202001010000 "$spaced/wom-old.sql.gz" "$spaced/pre-deploy-wom-old.sql.gz"
+printf 'BACKUP_DIR=%s\n' "$spaced" >> "$TMP/tree/.env"
+out=$(PATH="$TMP/bin:$PATH" BACKUP_KEEP=01 bash "$TMP/tree/deploy/backup.sh" 2>&1); rc=$?
+assert_eq "one backup is retained in a directory with spaces" 0 "$rc"
+if [ ! -e "$spaced/wom-old.sql.gz" ] && [ -e "$spaced/pre-deploy-wom-old.sql.gz" ]; then pass "only the older nightly backup was rotated"; else fail "only the older nightly backup was rotated"; fi
+assert_eq "the new nightly backup remains" 1 "$(find "$spaced" -name 'wom-*.sql.gz' -size +0c | wc -l | tr -d ' ')"
 finish

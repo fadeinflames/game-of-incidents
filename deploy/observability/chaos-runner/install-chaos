@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+export HOME=/tmp GOMEMLIMIT=145MiB GOMAXPROCS=1
+# No Helm repository or internet access from the kind network. TLS certs are generated per cluster.
+helm install chaos-mesh /opt/chaos.tgz -n chaos-mesh --create-namespace --wait --timeout 120s \
+  --set chaosDaemon.runtime=containerd --set chaosDaemon.socketPath=/run/containerd/containerd.sock \
+  --set controllerManager.replicaCount=1 --set dashboard.create=false --set dnsServer.create=false \
+  --set enableProfiling=false

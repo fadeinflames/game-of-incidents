@@ -2,10 +2,11 @@
 // prisma import from @wom/db; `role` is read for the admin pages and API routes.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { prisma } from "@wom/db";
+import { authDestination, authLink } from "./auth-destination";
 
 const COOKIE_NAME = "wom_session";
 const SESSION_DAYS = 30;
@@ -27,13 +28,23 @@ function constantTimeEqualsHex(a: string, b: string) {
   return timingSafeEqual(bufA, bufB);
 }
 
-export async function createSession(userId: string) {
+export async function createSession(user: { id: string; passwordHash: string }): Promise<boolean> {
   const token = randomBytes(32).toString("hex");
   const tokenHash = sha256(token);
   const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000);
 
-  await prisma.session.deleteMany({ where: { userId, expiresAt: { lt: new Date() } } });
-  await prisma.session.create({ data: { userId, tokenHash, expiresAt } });
+  const opened = await prisma.$transaction(async (tx) => {
+    // A disable or password reset racing bcrypt must either prevent this login or revoke the newly issued session.
+    const active = await tx.user.updateMany({
+      where: { id: user.id, disabledAt: null, passwordHash: user.passwordHash },
+      data: { lastLoginAt: new Date() },
+    });
+    if (!active.count) return false;
+    await tx.session.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
+    await tx.session.create({ data: { userId: user.id, tokenHash, expiresAt } });
+    return true;
+  });
+  if (!opened) return false;
 
   const jar = await cookies();
   jar.set(COOKIE_NAME, token, {
@@ -45,6 +56,7 @@ export async function createSession(userId: string) {
     maxAge: SESSION_MAX_AGE_SECONDS,
     priority: "high",
   });
+  return true;
 }
 
 export async function clearSession() {
@@ -92,14 +104,14 @@ async function loadCurrentUser(): Promise<CurrentUser | null> {
   // who use the site daily without re-entering a password (the cookie lives 30 days)
   const { disabledAt: _d, lastLoginAt, ...user } = session.user;
   if (!lastLoginAt || Date.now() - lastLoginAt.getTime() > 60 * 60 * 1000) {
-    prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }).catch(() => {});
+    prisma.user.updateMany({ where: { id: user.id, disabledAt: null }, data: { lastLoginAt: new Date() } }).catch(() => {});
   }
   return user;
 }
 
 export async function requireUser(): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) redirect(authLink("/login", authDestination((await headers()).get("x-wom-auth-path"))));
   return user;
 }
 
@@ -118,6 +130,5 @@ export async function loginUser(input: { identity: string; password: string }) {
   const isValid = await bcrypt.compare(input.password, hashToCompare);
   if (!user || !isValid) return null;
   if (user.disabledAt) return { disabled: true } as const;
-  await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   return user;
 }

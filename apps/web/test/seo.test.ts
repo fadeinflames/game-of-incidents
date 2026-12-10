@@ -10,8 +10,8 @@ const read = (rel: string) => readFileSync(path.resolve(__dirname, "../src/app",
 describe("robots.txt", () => {
   const rules = robots().rules as { userAgent: string; allow: string[]; disallow: string[] };
 
-  it("opens only the landing page: login and register carry noindex, so they are not offered to crawlers", () => {
-    expect(rules.allow).toEqual(["/"]);
+  it("offers the landing page and the public changelog to crawlers", () => {
+    expect(rules.allow).toEqual(["/", "/changelog"]);
   });
 
   it("closes the catalogue, the sessions and the other signed-in pages", () => {
@@ -25,7 +25,7 @@ describe("robots.txt", () => {
 
 describe("sitemap.xml", () => {
   it("lists only the public pages, with absolute URLs", () => {
-    expect(sitemap().map((e) => e.url)).toEqual([SITE_URL]);
+    expect(sitemap().map((e) => e.url)).toEqual([SITE_URL, `${SITE_URL}/changelog`]);
   });
 });
 

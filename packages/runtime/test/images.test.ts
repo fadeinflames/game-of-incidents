@@ -29,6 +29,23 @@ describe("pullDenial", () => {
     expect(pullDenial(img)).toMatch(/allowed registries|never pulled/);
   });
 
+  it.each([
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.9",
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-daemon:v2.8.9",
+  ])("allows the pinned Chaos Mesh artifact %s", (img) => {
+    expect(pullDenial(img)).toBeNull();
+  });
+
+  it.each([
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.8",
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-daemon:latest",
+    "cr.chaos-mesh.dev/chaos-mesh/chaos-controller:v2.8.9",
+    "registry.example.test/chaos-mesh/chaos-mesh:v2.8.9",
+    `cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.9@sha256:${"a".repeat(64)}`,
+  ])("denies a Chaos Mesh reference outside the exact pin: %s", (img) => {
+    expect(pullDenial(img)).toMatch(/allowed registries/);
+  });
+
   it("does not take a Docker Hub namespace that merely looks similar for a platform image", () => {
     expect(pullDenial("womscenario/x:1")).toBeNull();
     expect(pullDenial("someone/wom-scenario:1")).toBeNull();

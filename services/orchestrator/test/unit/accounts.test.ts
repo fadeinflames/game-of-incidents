@@ -10,72 +10,70 @@ const NOW = new Date("2026-10-10T12:00:00Z");
 
 afterEach(() => vi.restoreAllMocks());
 
-function stub(stale: { id: string }[]) {
-  const prisma = {
-    user: {
-      findMany: vi.fn(async (_args: unknown) => stale),
-      updateMany: vi.fn(async (args: unknown) => args),
-    },
+function stub(disabled: { id: string }[]) {
+  const tx = {
+    user: { updateManyAndReturn: vi.fn(async (_args: unknown) => disabled) },
     session: { deleteMany: vi.fn(async (args: unknown) => args) },
-    $transaction: vi.fn(async (ops: unknown[]) => Promise.all(ops)),
   };
-  return { prisma, db: prisma as unknown as PrismaClient };
+  const prisma = { $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<number>) => fn(tx)) };
+  return { tx, prisma, db: prisma as unknown as PrismaClient };
 }
 
 describe("AccountJanitor.run", () => {
   it("looks for users whose last login, or registration if they never logged in, is older than 7 days, and never for admins or the disabled", async () => {
-    const { prisma, db } = stub([]);
+    const { tx, db } = stub([]);
     await new AccountJanitor(db, { inactiveDays: 7, now: () => NOW }).run();
     const cutoff = new Date(NOW.getTime() - 7 * DAY);
-    expect(prisma.user.findMany.mock.calls[0][0]).toEqual({
+    expect(tx.user.updateManyAndReturn.mock.calls[0][0]).toEqual({
       where: {
         disabledAt: null,
         role: { not: "admin" },
         OR: [{ lastLoginAt: { lt: cutoff } }, { lastLoginAt: null, createdAt: { lt: cutoff } }],
       },
+      data: { disabledAt: NOW },
       select: { id: true },
     });
   });
 
   it("touches nothing when nobody is idle", async () => {
-    const { prisma, db } = stub([]);
+    const { tx, db } = stub([]);
     expect(await new AccountJanitor(db, { inactiveDays: 7, now: () => NOW }).run()).toBe(0);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.session.deleteMany).not.toHaveBeenCalled();
   });
 
   it("disables the idle accounts and drops their browser sessions in one transaction", async () => {
-    const { prisma, db } = stub([{ id: "a" }, { id: "b" }]);
+    const { tx, prisma, db } = stub([{ id: "a" }, { id: "b" }]);
     expect(await new AccountJanitor(db, { inactiveDays: 7, now: () => NOW }).run()).toBe(2);
-    expect(prisma.user.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["a", "b"] } }, data: { disabledAt: NOW } });
-    expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: { in: ["a", "b"] } } });
-    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2); // a disabled account never keeps a working cookie, and the other way round
+    expect(tx.session.deleteMany).toHaveBeenCalledWith({ where: { userId: { in: ["a", "b"] } } });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it("the threshold is the configured number of days", async () => {
-    const { prisma, db } = stub([]);
+    const { tx, db } = stub([]);
     await new AccountJanitor(db, { inactiveDays: 30, now: () => NOW }).run();
-    const where = (prisma.user.findMany.mock.calls[0][0] as { where: { OR: { lastLoginAt?: { lt: Date } }[] } }).where;
+    const where = (tx.user.updateManyAndReturn.mock.calls[0][0] as { where: { OR: { lastLoginAt?: { lt: Date } }[] } }).where;
     expect(where.OR[0].lastLoginAt?.lt).toEqual(new Date(NOW.getTime() - 30 * DAY));
   });
 });
 
 describe("AccountJanitor.start", () => {
-  it("does not run at all when the rule is switched off (0 days)", () => {
+  it("does not run at all when the rule is switched off (0 days)", async () => {
     vi.useFakeTimers();
     const { prisma, db } = stub([]);
     const janitor = new AccountJanitor(db, { inactiveDays: 0 });
+    expect(await janitor.run()).toBe(0);
     janitor.start();
     vi.advanceTimersByTime(24 * 3600_000);
     janitor.stop();
     vi.useRealTimers();
-    expect(prisma.user.findMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("runs once at the start and then on the interval, and a failing run is logged, not thrown", async () => {
     vi.useFakeTimers();
     const error = vi.spyOn(logger, "error").mockImplementation(() => {});
-    const { prisma, db } = stub([]);
-    prisma.user.findMany.mockRejectedValueOnce(new Error("database is gone")).mockResolvedValue([]);
+    const { tx, db } = stub([]);
+    tx.user.updateManyAndReturn.mockRejectedValueOnce(new Error("database is gone")).mockResolvedValue([]);
     const janitor = new AccountJanitor(db, { inactiveDays: 7, intervalMs: 1000 });
     janitor.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -83,6 +81,6 @@ describe("AccountJanitor.start", () => {
     await vi.advanceTimersByTimeAsync(2500);
     janitor.stop();
     vi.useRealTimers();
-    expect(prisma.user.findMany).toHaveBeenCalledTimes(3);
+    expect(tx.user.updateManyAndReturn).toHaveBeenCalledTimes(3);
   });
 });

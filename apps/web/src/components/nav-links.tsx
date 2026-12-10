@@ -16,8 +16,8 @@ export function NavLinks({ links }: { links: { href: string; label: string }[] }
             href={l.href}
             aria-current={active ? "page" : undefined}
             className={
-              "rounded-md px-2.5 py-1 no-underline transition-colors " +
-              (active ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "text-[var(--muted)] hover:bg-white/5 hover:text-[var(--text)]")
+              "whitespace-nowrap rounded-md px-1.5 py-1 transition-colors sm:px-2.5 " +
+              (active ? "bg-[var(--panel-2)] text-fg underline decoration-accent underline-offset-4" : "text-muted no-underline hover:bg-white/5 hover:text-fg")
             }
           >
             {l.label}

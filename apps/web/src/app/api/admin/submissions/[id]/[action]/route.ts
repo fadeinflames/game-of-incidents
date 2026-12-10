@@ -1,13 +1,13 @@
 // Moderation: test (build + regression on the orchestrator), approve (publish as a Scenario), reject (with a note).
 import { NextResponse } from "next/server";
-import { prisma, SubmissionStatus, type PrismaClient } from "@wom/db";
+import { prisma, SubmissionStatus } from "@wom/db";
 import { upsertImportRecord } from "@wom/db/import";
 import { ImportRecordError, type ImportRecord } from "@wom/scenario";
 import { requireAdminApi } from "@/lib/admin";
 import { auditAdmin } from "@/lib/audit";
 import { badRequest, readJson } from "@/lib/http";
 import { orchestrator } from "@/lib/orchestrator";
-import { scenarioSlugs } from "@/lib/submissions";
+import { lockScenarioSlugs, overlappingSlugs, scenarioSlugs } from "@/lib/submissions";
 
 type Ctx = { params: Promise<{ id: string; action: string }> };
 
@@ -41,13 +41,12 @@ export async function POST(req: Request, ctx: Ctx) {
     // overwrite its content, scripts and authorId. The check and the publication share a transaction; the advisory
     // lock makes two approvals of one slug wait for each other.
     const updated = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"slug:" + record.slug}))`;
-      const owners = await tx.scenario.findMany({ where: { slug: { in: scenarioSlugs(record.slug) } }, select: { authorId: true } });
+      await lockScenarioSlugs(tx, record.slug);
+      const owners = await tx.scenario.findMany({ where: { slug: { in: overlappingSlugs(record.slug) } }, select: { authorId: true } });
       if (owners.some((o) => o.authorId !== sub.authorId)) return null;
-      // the helper only touches the scenario table, which a transaction client has as well
-      const scenario = await upsertImportRecord(tx as unknown as PrismaClient, record, { authorId: sub.authorId, isPublished: true });
+      const scenario = await upsertImportRecord(tx, record, { authorId: sub.authorId, isPublished: true });
       const claimed = await tx.scenarioSubmission.updateMany({
-        where: { id, status: SubmissionStatus.PASSED },
+        where: { id, status: SubmissionStatus.PASSED, updatedAt: sub.updatedAt },
         data: { status: SubmissionStatus.APPROVED, scenarioId: scenario.id, moderatorNote: null },
       });
       if (claimed.count !== 1) throw new StaleSubmission();
@@ -67,17 +66,31 @@ export async function POST(req: Request, ctx: Ctx) {
   // reject
   if (sub.status === SubmissionStatus.TESTING) return badRequest("Заявка сейчас проверяется, дождись результата");
   if (sub.status === SubmissionStatus.REJECTED) return badRequest("Заявка уже отклонена");
-  const json = await readJson<{ note?: string }>(req, { maxBytes: 16 * 1024 });
+  const json = await readJson(req, { maxBytes: 16 * 1024 });
   if (!json.ok) return json.response;
   const note = typeof json.data.note === "string" ? json.data.note.trim().slice(0, 2000) : "";
   if (!note) return badRequest("Нужен комментарий автору");
   const updated = await prisma.$transaction(async (tx) => {
-    // rejecting what is already published takes it down together with its teaching copy (only the author's own rows)
-    if (sub.status === SubmissionStatus.APPROVED) {
+    // An older accepted revision can still be in the author's history after a new one has replaced it.
+    if (sub.status === SubmissionStatus.APPROVED && sub.scenarioId) {
+      await lockScenarioSlugs(tx, sub.slug);
+      const newer = await tx.scenarioSubmission.findFirst({
+        where: { scenarioId: sub.scenarioId, createdAt: { gt: sub.createdAt } },
+        select: { id: true },
+      });
+      if (newer) return null;
+    }
+    const claimed = await tx.scenarioSubmission.updateMany({
+      where: { id, status: sub.status, updatedAt: sub.updatedAt },
+      data: { status: SubmissionStatus.REJECTED, moderatorNote: note },
+    });
+    if (!claimed.count) return null;
+    if (sub.status === SubmissionStatus.APPROVED && sub.scenarioId) {
       await tx.scenario.updateMany({ where: { slug: { in: scenarioSlugs(sub.slug) }, authorId: sub.authorId }, data: { isPublished: false } });
     }
-    return tx.scenarioSubmission.update({ where: { id }, data: { status: SubmissionStatus.REJECTED, moderatorNote: note }, select: { id: true, status: true } });
+    return { id, status: SubmissionStatus.REJECTED };
   });
+  if (!updated) return NextResponse.json({ error: "Заявка или опубликованная версия изменилась. Обнови страницу." }, { status: 409 });
   audit();
   return NextResponse.json(updated);
 }

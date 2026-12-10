@@ -30,6 +30,50 @@ describe("environment.cluster.nodeImage", () => {
   });
 });
 
+describe("environment.cluster Chaos Mesh and restricted player service account", () => {
+  it("keeps both additions optional for existing Kubernetes scenarios", () => {
+    const r = env({ kind: "kubernetes", cluster: {} });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.cluster?.chaosMesh).toBeUndefined();
+      expect(r.data.cluster?.playerServiceAccount).toBeUndefined();
+    }
+  });
+
+  it("accepts an enabled experiment and a DNS-label service account reference", () => {
+    const r = env({
+      kind: "kubernetes",
+      cluster: { chaosMesh: true, playerServiceAccount: { name: "student", namespace: "training" } },
+    });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.cluster?.chaosMesh).toBe(true);
+      expect(r.data.cluster?.playerServiceAccount).toEqual({ name: "student", namespace: "training" });
+    }
+  });
+
+  it.each([
+    ["empty name", { name: "", namespace: "training" }],
+    ["uppercase name", { name: "Student", namespace: "training" }],
+    ["leading dash", { name: "-student", namespace: "training" }],
+    ["trailing dash", { name: "student-", namespace: "training" }],
+    ["name over 63 characters", { name: "s".repeat(64), namespace: "training" }],
+    ["empty namespace", { name: "student", namespace: "" }],
+    ["unknown service account property", { name: "student", namespace: "training", token: "secret" }],
+  ])("rejects %s", (_label, playerServiceAccount) => {
+    expect(env({ kind: "kubernetes", cluster: { playerServiceAccount } }).success).toBe(false);
+  });
+
+  it("requires chaosMesh to be a boolean", () => {
+    expect(env({ kind: "kubernetes", cluster: { chaosMesh: "true" } }).success).toBe(false);
+  });
+
+  it("rejects Chaos Mesh without a restricted terminal identity before provisioning", () => {
+    expect(env({ kind: "kubernetes", cluster: { chaosMesh: true } }).success).toBe(false);
+    expect(env({ kind: "kubernetes", cluster: { chaosMesh: false } }).success).toBe(true);
+  });
+});
+
 describe("environment.image and environment.images", () => {
   const good = [
     "wom-tools:dev",

@@ -112,6 +112,19 @@ describe("a running session is not changed by a re-import of its scenario", () =
     expect(finish?.data.score).toBe(70); // 100 - 10 - 20; the live scenario has one free hint
   });
 
+  it("discards a late grader verdict when a newer check owns the session", async () => {
+    const { svc, runtime, prisma } = setup();
+    runtime.sandboxes.set(HANDLE.containerId, { spec: {} as never, status: "running", createdAt: new Date() });
+    runtime.scriptResponder = () => ({ exitCode: 0, stdout: PASS, stderr: "", timedOut: false });
+    const update = prisma.trainingSession.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(svc.check("s1")).rejects.toMatchObject({ code: "check-interrupted" });
+    const claimedAt = update.mock.calls[0][0].data.checkStartedAt;
+    expect(claimedAt).toBeInstanceOf(Date);
+    expect(update.mock.calls[1][0].where).toMatchObject({ status: SessionStatus.CHECKING, checkStartedAt: claimedAt });
+    expect(runtime.sandboxes.has(HANDLE.containerId)).toBe(true);
+    expect(prisma.sessionEvent.create).not.toHaveBeenCalled();
+  });
+
   it("a hint is the text the session was given, and a hint the old scenario did not have is not there", async () => {
     const { svc } = setup();
     await expect(svc.useHint("s1", 1)).resolves.toEqual({ text: "old hint", penalty: 10 });

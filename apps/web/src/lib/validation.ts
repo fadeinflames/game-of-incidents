@@ -1,5 +1,6 @@
 // Ported from fadeinflames/wom-games (src/lib/validation.ts), auth schemas only.
 import { z } from "zod";
+import { truncates } from "bcryptjs";
 
 // Passwords that top every leaked-credential list; the length rule alone lets "password" through.
 const COMMON_PASSWORDS = new Set([
@@ -11,6 +12,7 @@ const COMMON_PASSWORDS = new Set([
 
 /** a Russian reason when the password is too guessable, otherwise null */
 export function passwordProblem(password: string, username: string): string | null {
+  if (truncates(password)) return "Сократи пароль до 72 байт в UTF-8. Кириллица и эмодзи занимают несколько байт на символ.";
   const lower = password.toLowerCase();
   if (COMMON_PASSWORDS.has(lower)) return "Этот пароль слишком распространённый, придумай другой";
   if (/^(.)\1+$/.test(password)) return "Пароль не должен состоять из одного повторяющегося символа";
@@ -28,7 +30,7 @@ export const registerSchema = z
       .max(32, "Имя пользователя: от 3 до 32 символов")
       .regex(/^[a-zA-Z0-9._-]+$/, "Имя пользователя: латинские буквы, цифры, точка, дефис и подчёркивание")
       .toLowerCase(),
-    password: z.string().min(8, "Пароль: от 8 до 128 символов").max(128, "Пароль: от 8 до 128 символов"),
+    password: z.string().min(8, "Пароль: не короче 8 символов"),
   })
   .superRefine((value, ctx) => {
     const problem = passwordProblem(value.password, value.username);

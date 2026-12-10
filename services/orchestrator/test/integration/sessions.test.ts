@@ -234,6 +234,7 @@ describe.skipIf(!hasDb)("SessionService + Reconciler (integration)", () => {
     await svc.kill(s.id, "killed by user");
     const r = await checking;
     expect(r.session.status).toBe(SessionStatus.KILLED);
+    expect(r.result).toMatchObject({ status: "error" });
     const after = (await svc.get(s.id))!;
     expect(after.status).toBe(SessionStatus.KILLED);
     expect(after.score).toBeNull();
@@ -395,6 +396,26 @@ describe.skipIf(!hasDb)("SessionService + Reconciler (integration)", () => {
     expect((await svc.get(s.id))!.status).toBe(SessionStatus.RUNNING);
     // the player can check again
     expect((await svc.check(s.id)).session.status).toBe(SessionStatus.RUNNING);
+  });
+
+  it("a released check cannot finish the next attempt or destroy its sandbox", async () => {
+    const s = await svc.create(userId, scenarioId);
+    await waitFor(async () => (await svc.get(s.id))?.status === SessionStatus.RUNNING);
+    const finish: ((stdout: string) => void)[] = [];
+    runtime.runScript = async () => new Promise((resolve) => {
+      finish.push((stdout) => resolve({ exitCode: 0, stdout, stderr: "", timedOut: false }));
+    });
+    const first = svc.check(s.id);
+    await waitFor(async () => finish.length === 1);
+    await svc.releaseStuckChecks(new Date(Date.now() + 1));
+    const second = svc.check(s.id);
+    await waitFor(async () => finish.length === 2);
+    finish[0](PASS);
+    await expect(first).rejects.toMatchObject({ code: "check-interrupted" });
+    expect(await svc.get(s.id)).toMatchObject({ status: SessionStatus.CHECKING, checkAttempts: 0, score: null });
+    expect(runtime.sandboxes.size).toBe(1);
+    finish[1](FAIL);
+    expect((await second).session).toMatchObject({ status: SessionStatus.RUNNING, checkAttempts: 1, score: null });
   });
 
   it("kubernetes provisioning slots: the second cluster waits in REQUESTED (queued) and starts when the first finishes", async () => {

@@ -32,6 +32,7 @@ case "$*" in
   "status --short"*) printf '%s\n' "${FAKE_DIRTY:-}" ;;
   "rev-parse --short HEAD") [ -z "${FAKE_NO_COMMIT:-}" ] || exit 128; echo abc1234 ;;
   "log -1 --pretty=%s") [ -z "${FAKE_NO_COMMIT:-}" ] || exit 128; echo "the subject of the commit" ;;
+  "reset --hard "*) if [ -n "${FAKE_NEW_SCENARIO:-}" ]; then mkdir -p scenarios/new; : > scenarios/new/scenario.yaml; fi ;;
 esac
 exit 0
 FAKE
@@ -40,6 +41,7 @@ cat > "$BIN/docker" <<'FAKE'
 echo "docker $*" >> "$FAKE_LOG_DIR/docker.log"
 case "$*" in
   "compose build") [ -z "${FAKE_BUILD_FAIL:-}" ] || { echo "boom" >&2; exit 1; } ;;
+  "compose run "*"run seed --silent") [ -z "${FAKE_SEED_FAIL:-}" ] || exit 1 ;;
   "compose ps -q orchestrator") ;;
   "inspect -f {{.State.Health.Status}} wom_egress_guard") echo healthy ;;
   "compose exec -T db psql"*) echo f ;;
@@ -87,7 +89,8 @@ for marker in "== host node_modules" "== scenario lint" "== scenario images" "==
   assert_contains "the usual step still runs: $marker" "$out" "$marker"
 done
 assert_contains "the stack was restarted" "$(cat "$LOGS/docker.log")" "compose up -d --remove-orphans"
-assert_contains "migrations ran in a one-off container" "$(cat "$LOGS/docker.log")" "compose run --rm --no-deps -T orchestrator"
+assert_contains "migrations ran in a one-off container" "$(cat "$LOGS/docker.log")" "compose run --rm --no-deps -T"
+assert_contains "the orchestrator receives the inactivity limit" "$(cat ../../docker-compose.yml)" 'INACTIVE_ACCOUNT_DAYS: ${INACTIVE_ACCOUNT_DAYS:-7}'
 
 echo "local changes do not block a local deploy"
 reset
@@ -118,12 +121,14 @@ assert_contains "says there is no commit" "$out" "no commit yet"
 
 echo "with a remote the git flow is unchanged"
 reset
-out=$(FAKE_ORIGIN=1 run_deploy); rc=$?
+out=$(FAKE_ORIGIN=1 FAKE_NEW_SCENARIO=1 run_deploy); rc=$?
 assert_eq "git-mode deploy exits 0" 0 $rc
 assert_not_contains "no local-mode line" "$out" "mode: local"
 assert_contains "fetches and resets" "$out" "== git: fetch + reset to origin/main"
 assert_contains "git fetch was called" "$(git_log)" "git fetch --prune origin"
 assert_contains "git reset was called" "$(git_log)" "git reset --hard origin/main"
+assert_contains "lint includes a scenario added by this revision" "$(cat "$LOGS/wom.log")" "scenario lint scenarios/demo/ scenarios/new/"
+assert_contains "the new scenario image is built" "$(cat "$LOGS/wom.log")" "scenario build scenarios/new/"
 reset
 out=$(FAKE_ORIGIN=1 FAKE_DIRTY=" M apps/web/page.tsx" run_deploy); rc=$?
 assert_eq "git mode still refuses a dirty tree: exit 1" 1 $rc
@@ -158,5 +163,46 @@ assert_eq "a failed build: exit 1" 1 $rc
 assert_contains "the failure is named" "$out" "BUILD FAILED"
 assert_contains "the epilogue is the local one" "$out" "NOT COMPLETED (local mode"
 assert_not_contains "no rollback to a git ref is offered" "$out" "roll the code back"
+
+reset
+out=$(FAKE_SEED_FAIL=1 run_deploy); rc=$?
+assert_eq "a seed failure after migration fails the deploy" 1 $rc
+assert_contains "rollback explains that migrations were already applied" "$out" "migrations were APPLIED"
+assert_not_contains "the stack is not restarted after a failed seed" "$(cat "$LOGS/docker.log")" "compose up -d --remove-orphans"
+
+echo "an instance can build and seed only its own scenario directory"
+reset
+mkdir -p "$TREE/scenarios-private/client"
+: > "$TREE/scenarios-private/client/scenario.yaml"
+printf 'WOM_SCENARIOS_DIR=scenarios-private\n' >> "$TREE/.env"
+out=$(run_deploy); rc=$?
+assert_eq "custom scenario source exits 0" 0 $rc
+assert_contains "custom source is named" "$out" "scenario source: scenarios-private"
+assert_contains "only the custom scenario is linted" "$(cat "$LOGS/wom.log")" "scenario lint scenarios-private/client/"
+assert_not_contains "the default catalog is not linted" "$(cat "$LOGS/wom.log")" "scenario lint scenarios/demo/"
+assert_contains "the selected folder is mounted into one-off containers" "$(cat "$LOGS/docker.log")" "/app/.instance-scenarios:ro"
+assert_contains "seed gets the selected folder" "$(cat "$LOGS/docker.log")" "WOM_SCENARIOS_DIR=/app/.instance-scenarios"
+assert_contains "an explicitly empty instance catalog may be seeded" "$(cat "$LOGS/docker.log")" "WOM_SCENARIOS_ALLOW_EMPTY=1"
+
+reset
+mkdir -p "$TREE/scenarios-private"
+printf 'WOM_SCENARIOS_DIR=scenarios-private\n' >> "$TREE/.env"
+out=$(run_deploy); rc=$?
+assert_eq "an empty custom source is valid" 0 $rc
+assert_contains "empty custom source is reported" "$out" "scenario source: scenarios-private (0 scenario(s))"
+assert_not_contains "there is no unmatched glob to lint" "$(cat "$LOGS/wom.log" 2>/dev/null)" "scenario lint"
+
+reset
+printf 'WOM_SCENARIOS_DIR=missing-private\n' >> "$TREE/.env"
+out=$(run_deploy); rc=$?
+assert_eq "a missing custom source stops the deploy" 1 $rc
+assert_contains "missing source is explained" "$out" "scenario directory not found"
+assert_not_contains "nothing was built" "$out" "== platform images"
+
+reset
+printf 'WOM_SCENARIOS_DIR=../outside\n' >> "$TREE/.env"
+out=$(run_deploy); rc=$?
+assert_eq "a source outside the repository is refused" 1 $rc
+assert_contains "path escape is explained" "$out" "must stay inside the repository"
 
 finish

@@ -5,6 +5,9 @@
 export type SandboxResources = { cpus: number; memoryMb: number; pids: number };
 
 export type KubernetesSpec = {
+  /** Opt-in trusted add-on and least-privilege shell. Grading still uses a private runner. */
+  chaosMesh?: boolean;
+  playerServiceAccount?: { name: string; namespace: string };
   /** labels applied to worker nodes in order (kind node config `labels`) */
   workerLabels?: Record<string, string>[];
   /** number of kind nodes (1 = single control-plane; 2-3 adds workers) */

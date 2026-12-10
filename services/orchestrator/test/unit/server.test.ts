@@ -79,11 +79,11 @@ describe("HTTP API", () => {
     });
   });
 
-  it("GET /health still answers when the extra checks fail", async () => {
+  it("GET /health reports degradation and stays reachable when the extra checks fail", async () => {
     const { base } = await start({}, { health: async () => Promise.reject(new Error("db down")) });
     const r = await call(base, "/health", { token: null });
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ ok: true, activeSessions: 2, egress: "off" });
+    expect(await r.json()).toMatchObject({ ok: false, degraded: ["health-checks-unavailable"], activeSessions: 2, egress: "off" });
   });
 
   it("GET /health reports whether the per-address limits can work, and says so when only internal addresses arrive", async () => {
@@ -110,6 +110,16 @@ describe("HTTP API", () => {
     const { base } = await start();
     expect((await call(base, "/sessions", { method: "POST", body: {}, token: null })).status).toBe(401);
     expect((await call(base, "/capacity", { token: "wrong" })).status).toBe(401);
+    expect((await call(base, "/capacity", { token: "é".repeat(TOKEN.length) })).status).toBe(401);
+  });
+
+  it("requires a JSON object for a drain request", async () => {
+    const setDraining = vi.fn();
+    const { base } = await start({ setDraining });
+    for (const body of [null, [], true]) {
+      expect((await call(base, "/admin/drain", { method: "POST", body })).status).toBe(400);
+    }
+    expect(setDraining).not.toHaveBeenCalled();
   });
 
   it("a quota refusal is 429 with the text and the id of the player's own running session", async () => {

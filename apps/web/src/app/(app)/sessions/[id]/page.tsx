@@ -4,6 +4,8 @@ import { prisma } from "@wom/db";
 import { extractSections, parseSources, REFERENCE_SECTIONS, splitGuide, splitSections } from "@wom/scenario";
 import { requireUser } from "@/lib/auth";
 import { orchestrator, orchestratorPublicUrl, type PlayerSession } from "@/lib/orchestrator";
+import { isObservabilityScenario } from "@/lib/observability";
+import { projectSessionTimeline } from "@/lib/session-timeline";
 import { FINAL_STATUSES, playerSessionFromRow } from "@/lib/session-record";
 import { contactUrl } from "@/components/contact-link";
 import { RefreshButton } from "@/components/refresh-button";
@@ -61,15 +63,34 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
     }
   }
 
-  const scenario = await prisma.scenario.findUnique({
-    where: { id: session.scenarioId },
-    select: { slug: true, title: true, difficulty: true, summary: true, briefMd: true, debriefMd: true, guideMd: true, sourcesJson: true, hintsJson: true, durationMin: true, environmentJson: true },
-  });
+  const finished = FINAL_STATUSES.has(session.status);
+  const [scenario, pinned] = await Promise.all([
+    prisma.scenario.findUnique({
+      where: { id: session.scenarioId },
+      select: { slug: true, title: true, isPublished: true, difficulty: true, summary: true, briefMd: true, debriefMd: true, guideMd: true, sourcesJson: true, hintsJson: true, durationMin: true, environmentJson: true },
+    }),
+    // Project just the hints the grader uses. The full snapshot also contains the scripts and manifests.
+    finished ? [] : prisma.$queryRaw<{ hints: unknown }[]>`
+      SELECT "scenarioSnapshot" -> 'hints' AS hints FROM "TrainingSession"
+      WHERE id = ${id} AND "userId" = ${user.id} AND "scenarioSnapshot" -> 'v' = '1'::jsonb
+    `,
+  ]);
   if (!scenario) notFound();
+  const observabilityEnabled = isObservabilityScenario(scenario.slug);
+  const timelineRows = finished && observabilityEnabled
+    ? await prisma.sessionEvent.findMany({
+      where: { sessionId: id, kind: { in: ["status", "hint", "check", "incident"] } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: 99,
+      select: { kind: true, payload: true, createdAt: true },
+    })
+    : [];
+  const timeline = finished && observabilityEnabled
+    ? projectSessionTimeline(timelineRows, session.readyAt, session.finishedAt)
+    : [];
 
   // T-9: the debrief (reference solution) leaves the server only once the session is over
-  const finished = FINAL_STATUSES.has(session.status);
-  const allHints = parseHints(scenario.hintsJson);
+  const allHints = parseHints(Array.isArray(pinned[0]?.hints) ? pinned[0].hints : scenario.hintsJson);
   const hints = allHints.map((h) => ({ level: h.level, penalty: h.penalty }));
   // the hints this session already paid for come back with the page: after a reload, and after the end when the orchestrator no longer serves them
   const openedHints = Object.fromEntries(allHints.flatMap((h) => (session.hintsUsed.includes(h.level) && h.text !== undefined ? [[h.level, h.text] as const] : [])));
@@ -89,6 +110,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       scenario={{
         slug: scenario.slug,
         title: scenario.title,
+        isPublished: scenario.isPublished,
         difficulty: scenario.difficulty,
         brief: splitSections(brief.rest),
         reference: brief.extracted ? splitSections(brief.extracted) : null,
@@ -104,6 +126,8 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       serverNow={Date.now()}
       wsBase={orchestratorPublicUrl()}
       contactUrl={contactUrl(`Проблема в сессии ${session.id}`)}
+      observabilityEnabled={observabilityEnabled}
+      timeline={timeline}
     />
   );
 }

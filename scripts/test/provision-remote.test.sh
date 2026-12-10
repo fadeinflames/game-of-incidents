@@ -133,6 +133,10 @@ assert_contains "the plan names host-setup" "$out" "host-setup.sh"
 assert_contains "the plan names app-setup with its arguments" "$out" "app-setup.sh --domain game.example.com --registration closed --admin-user boss --hostwatch"
 assert_contains "the plan names the health check" "$out" "https://game.example.com/api/health"
 assert_eq "--dry-run does not call ssh" "" "$(calls)"
+run "${COMMON[@]}" --scenarios-dir scenarios-private --inactive-account-days 0 --smoke none --dry-run
+assert_eq "instance content and account policy options are accepted" 0 $rc
+assert_contains "the scenario source reaches app-setup" "$out" "--scenarios-dir scenarios-private"
+assert_contains "the inactivity policy reaches app-setup" "$out" "--inactive-account-days 0"
 run "${COMMON[@]}" --dry-run --update
 assert_contains "--dry-run --update names deploy.sh" "$out" "deploy.sh"
 assert_eq "--dry-run --update does not call ssh" "" "$(calls)"

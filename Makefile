@@ -75,4 +75,4 @@ clean-sandboxes: ## emergency: remove every sandbox container/network of this da
 	docker network ls -q --filter label=wom.platform=sandbox | xargs -r docker network rm
 
 lint: ## lint every scenario folder (schema, files, scripts, hardening rules)
-	npx wom scenario lint scenarios/*/
+	npx wom scenario lint scenarios/*/ $(wildcard scenarios-*/*/)

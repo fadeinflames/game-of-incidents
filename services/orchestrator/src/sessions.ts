@@ -47,6 +47,10 @@ export class StateError extends Error {
 }
 
 export type SessionServiceOptions = {
+  observations?: Pick<import("./observability").ObservationManager, "start" | "stop">;
+  observedSlugs?: ReadonlySet<string>;
+  maxObservabilitySessions?: number;
+  chaosSlugs?: ReadonlySet<string>;
   maxSessionsPerUser: number;
   maxSessionsGlobal: number;
   /** cap on concurrent kubernetes (kind) sessions, they are ~10x heavier (ADR-0008) */
@@ -96,6 +100,13 @@ export class SessionService {
 
   // ---------- create + provision ----------
 
+  private assertTrustedCluster(env: Environment | null, scenario: Scenario) {
+    if (env?.kind === "kubernetes" && env.cluster?.chaosMesh &&
+        (scenario.source !== "seed" || scenario.authorId != null || !this.opts.chaosSlugs?.has(scenario.slug))) {
+      throw new Error("Chaos Mesh is disabled for this scenario");
+    }
+  }
+
   async create(userId: string, scenarioId: string, from: { clientIp?: string } = {}): Promise<TrainingSession> {
     if (this.draining) throw new QuotaError("Платформа обновляется. Запусти сценарий снова через минуту.");
     const scenario = await this.prisma.scenario.findUnique({ where: { id: scenarioId } });
@@ -105,6 +116,7 @@ export class SessionService {
     let env: Environment | null;
     try {
       env = pinnedEnvironment(pinnedScenario({}, scenario));
+      this.assertTrustedCluster(env, scenario);
     } catch (err) {
       logger.error({ scenarioId, err: err instanceof Error ? err.message : String(err) }, "scenario has an environment that cannot be started");
       throw new StateError("no-environment", "У этого сценария нет живого стенда.");
@@ -131,6 +143,14 @@ export class SessionService {
         throw new QuotaError(`С твоего адреса уже ${stands(fromIp)}: это предел. Заверши один из них.`);
       }
       if (all >= this.opts.maxSessionsGlobal) throw new QuotaError(`Все ${this.opts.maxSessionsGlobal} слотов заняты. ${await this.etaText(tx, undefined)}`);
+      // Share the admission lock with the global quota. Ordinary sessions keep their own capacity.
+      const { observedSlugs, maxObservabilitySessions: limit } = this.opts;
+      if (limit && observedSlugs?.has(scenario.slug)) {
+        const observed = await tx.trainingSession.count({
+          where: { status: { in: ACTIVE_STATUSES }, scenario: { slug: { in: [...observedSlugs] } } },
+        });
+        if (observed >= limit) throw new QuotaError("Все стенды с Grafana заняты. Попробуй позже или выбери другой сценарий.");
+      }
       if (provider === "kubernetes" && k8s >= (this.opts.maxK8sSessions ?? 3)) {
         throw new QuotaError(`Все ${this.opts.maxK8sSessions ?? 3} Kubernetes-стендов заняты. ${await this.etaText(tx, "kubernetes")}`);
       }
@@ -148,7 +168,9 @@ export class SessionService {
     const pinned = pinnedScenario(session, live);
     try {
       // a queued session of a scenario that lost its stand in a re-import (no snapshot to fall back on) would otherwise sit in REQUESTED until the queue timeout
-      if (!pinnedEnvironment(pinned)) throw new Error("scenario has no environment");
+      const env = pinnedEnvironment(pinned);
+      if (!env) throw new Error("scenario has no environment");
+      this.assertTrustedCluster(env, live);
     } catch (err) {
       // a stored environment of the wrong shape: fail now, with a row the player sees, not after a queue wait
       logger.error({ sessionId: session.id, err: err instanceof Error ? err.message : String(err) }, "session environment is not valid");
@@ -365,6 +387,8 @@ export class SessionService {
           throw new Error(`break script failed (exit ${r.exitCode}${r.timedOut ? ", timed out" : ""}${r.outputTooLarge ? ", output too large" : ""}): ${r.stderr.slice(0, 500)}`);
         }
       }
+      await this.opts.observations?.start(sessionId, handle, abort.signal);
+      if (abort.signal.aborted) throw new ProvisioningAborted();
       const ttlMin = env.ttlMin ?? this.opts.defaultTtlMin;
       const startupMs = Math.round(performance.now() - t0);
       const now = new Date();
@@ -383,6 +407,7 @@ export class SessionService {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // in the background: the slot is released when provision() returns, and the next cluster should not wait for this one to go away
+      void this.opts.observations?.stop(sessionId);
       if (handle) this.destroyInBackground(sessionId, handle, "provisioning failed");
       const failed = await this.prisma.trainingSession.updateMany({
         where: whileProvisioning,
@@ -453,9 +478,10 @@ export class SessionService {
 
   async check(id: string): Promise<{ session: TrainingSession; result: GraderResult }> {
     // atomic RUNNING -> CHECKING guards against double clicks
+    const checkStartedAt = new Date();
     const claimed = await this.prisma.trainingSession.updateMany({
       where: { id, status: SessionStatus.RUNNING },
-      data: { status: SessionStatus.CHECKING, checkStartedAt: new Date() },
+      data: { status: SessionStatus.CHECKING, checkStartedAt },
     });
     if (claimed.count !== 1) {
       const now = await this.get(id);
@@ -486,9 +512,9 @@ export class SessionService {
 
     const passed = result.status === "ok" && result.passed;
     const penalties = this.hintPenalties(scenario, session.hintsUsed);
-    // only a session that is still CHECKING moves on: one that was killed or expired meanwhile keeps that status
+    // A watchdog may have released this check and a new one may already own the same session.
     const moved = await this.prisma.trainingSession.updateMany({
-      where: { id, status: SessionStatus.CHECKING },
+      where: { id, status: SessionStatus.CHECKING, checkStartedAt },
       data: {
         status: passed ? SessionStatus.FINISHED : SessionStatus.RUNNING,
         result: result as unknown as Prisma.InputJsonValue,
@@ -497,11 +523,17 @@ export class SessionService {
       },
     });
     const updated = (await this.get(id))!;
+    if (moved.count !== 1) {
+      if (ACTIVE_STATUSES.includes(updated.status)) throw new StateError("check-interrupted", "Проверка прервана. Её результат не сохранён.");
+      // A stop or expiry still returns the final session. Only a verdict actually saved on it can be shown.
+      const saved = playerResult(updated.result) as GraderResult | null;
+      return { session: updated, result: saved ?? { status: "error", error: "проверка прервана" } };
+    }
     // the raw grader output (result.detail) stays in the row for the admin pages; the player gets it without
     const shown = playerResult(result) as GraderResult;
-    if (moved.count !== 1) return { session: updated, result: shown };
     await this.event(id, "check", { passed, status: result.status });
     // the player is waiting for the verdict, not for the cluster to go away
+    if (passed) void this.opts.observations?.stop(id);
     if (passed && (this.opts.destroyOnFinish ?? true) && handle) this.destroyInBackground(id, handle, "finished");
     return { session: updated, result: shown };
   }
@@ -576,6 +608,7 @@ export class SessionService {
     await this.event(id, "status", { to: status, reason });
     // 2. stop the sandbox being built (cluster create, break script) instead of letting it run to the end
     this.provisioningAborts.get(id)?.abort();
+    void this.opts.observations?.stop(id);
     // 3. destroy what the row holds; read it after the abort so a handle attached a moment ago is not missed
     const handle = (await this.get(id))?.runtimeHandle as unknown as SandboxHandle | null;
     if (handle) this.destroyInBackground(id, handle, reason);

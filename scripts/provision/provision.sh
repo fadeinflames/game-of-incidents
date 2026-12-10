@@ -49,6 +49,8 @@ usage() {
   --admin-user NAME     логин администратора (admin)
   --admin-email EMAIL   почта администратора
   --registration MODE   open или closed (open)
+  --scenarios-dir DIR   каталог сценариев внутри репозитория (scenarios)
+  --inactive-account-days N  отключать неактивные учётки через N дней; 0 = никогда
   --contact-url URL     адрес для ссылок «Написать нам» (Telegram, mailto:)
   --trusted-proxy CIDR  TCP-прокси перед хостом (один IP на несколько машин), передаёт адрес клиента PROXY protocol
   --dump FILE.sql.gz    восстановить дамп до первого входа (только при первой установке)
@@ -76,6 +78,7 @@ USAGE
 reset_defaults() {
   HOST=""; DOMAIN=""; PORT=22; SSH_USER=root; SSH_KEY=""
   ADMIN_USER=""; ADMIN_EMAIL=""; REGISTRATION=""; CONTACT_URL=""; DUMP=""; SMOKE=""; HOSTWATCH=0; TRUSTED_PROXY=""
+  SCENARIOS_DIR=""; INACTIVE_DAYS=""
   UPDATE=0; FULL=0; ADOPT=0; SKIP_DNS=0; ALLOW_DIRTY=0; DRY_RUN=0; YES=0
   MODE=""; SHOW_HELP=0; IP_MODE=0
 }
@@ -91,7 +94,7 @@ parse_args() {
       --*=*) val=${opt#*=}; opt=${opt%%=*} ;;
     esac
     case "$opt" in
-      --host|--domain|--port|--ssh-user|--ssh-key|--admin-user|--admin-email|--registration|--contact-url|--trusted-proxy|--dump|--smoke)
+      --host|--domain|--port|--ssh-user|--ssh-key|--admin-user|--admin-email|--registration|--scenarios-dir|--inactive-account-days|--contact-url|--trusted-proxy|--dump|--smoke)
         if [ -z "$val" ]; then
           [ $# -gt 0 ] || die 2 "у параметра $opt нет значения (справка: --help)"
           val=$1; shift
@@ -105,6 +108,8 @@ parse_args() {
           --admin-user) ADMIN_USER=$val ;;
           --admin-email) ADMIN_EMAIL=$val ;;
           --registration) REGISTRATION=$val ;;
+          --scenarios-dir) SCENARIOS_DIR=$val ;;
+          --inactive-account-days) INACTIVE_DAYS=$val ;;
           --contact-url) CONTACT_URL=$val ;;
           --trusted-proxy) TRUSTED_PROXY=$val ;;
           --dump) DUMP=$val ;;
@@ -186,6 +191,16 @@ validate_args() {
   if is_ipv4 "$DOMAIN"; then IP_MODE=1; fi
 
   case "$REGISTRATION" in ''|open|closed) ;; *) die 2 "--registration '$REGISTRATION': нужно open или closed" ;; esac
+  if [ -n "$SCENARIOS_DIR" ]; then
+    SCENARIOS_DIR=${SCENARIOS_DIR%/}
+    case "$SCENARIOS_DIR" in
+      ""|/*|*\\*|*:*|*[!A-Za-z0-9._/-]*|..|../*|*/..|*/../*|*//*) die 2 "--scenarios-dir '$SCENARIOS_DIR': нужен относительный путь внутри репозитория без '..' и спецсимволов" ;;
+    esac
+  fi
+  case "$INACTIVE_DAYS" in '') ;; *[!0-9]*) die 2 "--inactive-account-days '$INACTIVE_DAYS': нужно целое число дней, 0 отключает автоотключение" ;; esac
+  if [ -n "$SCENARIOS_DIR" ] && [ "$SCENARIOS_DIR" != scenarios ] && [ "$SMOKE" != none ]; then
+    die 2 "с --scenarios-dir задай --smoke none: встроенный smoke проверяет общие сценарии scenarios/, а не клиентский каталог"
+  fi
   case "$SMOKE" in ''|none|linux|full) ;; *) die 2 "--smoke '$SMOKE': нужно none, linux или full" ;; esac
   case "$ADMIN_USER" in
     '') ;;
@@ -431,6 +446,8 @@ app_setup_command() {
   cmd="$(wom_env_script)
 cd $REMOTE_APP_DIR && bash scripts/provision/app-setup.sh --domain $(printf '%q' "$DOMAIN")"
   if [ -n "$REGISTRATION" ]; then cmd="$cmd --registration $(printf '%q' "$REGISTRATION")"; fi
+  if [ -n "$SCENARIOS_DIR" ]; then cmd="$cmd --scenarios-dir $(printf '%q' "$SCENARIOS_DIR")"; fi
+  if [ -n "$INACTIVE_DAYS" ]; then cmd="$cmd --inactive-account-days $(printf '%q' "$INACTIVE_DAYS")"; fi
   if [ -n "$ADMIN_USER" ]; then cmd="$cmd --admin-user $(printf '%q' "$ADMIN_USER")"; fi
   if [ -n "$ADMIN_EMAIL" ]; then cmd="$cmd --admin-email $(printf '%q' "$ADMIN_EMAIL")"; fi
   if [ -n "$CONTACT_URL" ]; then cmd="$cmd --contact-url $(printf '%q' "$CONTACT_URL")"; fi
@@ -555,6 +572,8 @@ print_plan() {
   if [ -n "$DUMP" ]; then info "  6. загрузка дампа $(basename "$DUMP") в $REMOTE_DUMP (права 600)"; else info "  6. дамп не задан"; fi
   a="--domain $DOMAIN"
   if [ -n "$REGISTRATION" ]; then a="$a --registration $REGISTRATION"; fi
+  if [ -n "$SCENARIOS_DIR" ]; then a="$a --scenarios-dir $SCENARIOS_DIR"; fi
+  if [ -n "$INACTIVE_DAYS" ]; then a="$a --inactive-account-days $INACTIVE_DAYS"; fi
   if [ -n "$ADMIN_USER" ]; then a="$a --admin-user $ADMIN_USER"; fi
   if [ -n "$ADMIN_EMAIL" ]; then a="$a --admin-email $ADMIN_EMAIL"; fi
   if [ -n "$CONTACT_URL" ]; then a="$a --contact-url $CONTACT_URL"; fi
@@ -614,8 +633,8 @@ main() {
   fi
 
   if [ "$MODE" = update ]; then
-    if [ -n "$ADMIN_USER$ADMIN_EMAIL$REGISTRATION$CONTACT_URL$SMOKE" ] || [ "$HOSTWATCH" = 1 ]; then
-      warn "параметры платформы (--admin-user, --admin-email, --registration, --contact-url, --smoke, --hostwatch) при обновлении игнорируются: .env не меняется"
+    if [ -n "$ADMIN_USER$ADMIN_EMAIL$REGISTRATION$CONTACT_URL$SMOKE$SCENARIOS_DIR$INACTIVE_DAYS" ] || [ "$HOSTWATCH" = 1 ]; then
+      warn "параметры платформы (--admin-user, --admin-email, --registration, --contact-url, --smoke, --scenarios-dir, --inactive-account-days, --hostwatch) при обновлении игнорируются: .env не меняется"
     fi
     local rdom
     rdom=$(remote_domain)

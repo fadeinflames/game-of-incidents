@@ -14,6 +14,7 @@ import type { Reconciler } from "./reconciler";
 import type { SubmissionRunner } from "./submissions";
 
 export type ServerDeps = {
+  observations?: Pick<import("./observability").ObservationManager, "proxy">;
   sessions: SessionService;
   tokens: TerminalTokenStore;
   internalToken: string;
@@ -52,7 +53,7 @@ const TERM_DROP_NOTICE = Buffer.from("\r\n\x1b[0m\x1b[33m… вывод проп
 export function createServer(deps: ServerDeps): http.Server {
   const server = http.createServer((req, res) => {
     handle(req, res, deps).catch((err) => {
-      logger.error({ err, url: req.url }, "unhandled");
+      logger.error({ err, url: req.url?.split("?", 1)[0] }, "unhandled");
       if (res.headersSent) res.destroy();
       else json(res, 500, { error: "Внутренняя ошибка платформы. Попробуй ещё раз." });
     });
@@ -88,7 +89,7 @@ export function createServer(deps: ServerDeps): http.Server {
         });
       });
     } catch (err) {
-      logger.warn({ err: err instanceof Error ? err.message : String(err), url: String(req.url).slice(0, 200) }, "terminal upgrade rejected");
+      logger.warn({ err: err instanceof Error ? err.message : String(err), url: req.url?.split("?", 1)[0].slice(0, 200) }, "terminal upgrade rejected");
       socket.destroy();
     }
   });
@@ -232,9 +233,9 @@ async function attachTerminal(ws: WebSocket, sessionId: string, deps: ServerDeps
       write(data as Buffer);
       return;
     }
-    let msg: { type?: string; cols?: unknown; rows?: unknown; data?: string };
+    let msg: Record<string, unknown>;
     try {
-      msg = JSON.parse(data.toString());
+      msg = parseObject(data.toString());
     } catch {
       return;
     }
@@ -259,7 +260,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       // the extra signals must never take the endpoint down: it is what the platform's own healthcheck calls
       deps.health?.().catch((err) => {
         logger.warn({ err: err instanceof Error ? err.message : String(err) }, "health checks failed");
-        return null;
+        return { degraded: ["health-checks-unavailable"] } satisfies Pick<HealthChecks, "degraded">;
       }) ?? null,
     ]);
     // ok:false still comes with HTTP 200: the web proxy reads the status code as "the service is down", and a stuck
@@ -272,6 +273,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
     json(res, 401, { error: "unauthorized" });
     return;
   }
+
+  if (path.startsWith("/grafana/") && deps.observations) return deps.observations.proxy(req, res, url);
 
   try {
     if (path === "/sessions" && req.method === "POST") {
@@ -360,8 +363,10 @@ class BodyError extends Error {}
 
 function authorized(req: http.IncomingMessage, expected: string): boolean {
   const got = req.headers["x-internal-token"];
-  if (typeof got !== "string" || got.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+  if (typeof got !== "string") return false;
+  const actual = Buffer.from(got);
+  const secret = Buffer.from(expected);
+  return actual.length === secret.length && timingSafeEqual(actual, secret);
 }
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -373,12 +378,18 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
     chunks.push(chunk as Buffer);
   }
   if (!chunks.length) return {};
+  return parseObject(Buffer.concat(chunks).toString("utf8"));
+}
+
+function parseObject(text: string): Record<string, unknown> {
+  let parsed;
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
+    parsed = JSON.parse(text);
   } catch {
     throw new BodyError("malformed JSON");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new BodyError("JSON object required");
+  return parsed;
 }
 
 function str(v: unknown): string {

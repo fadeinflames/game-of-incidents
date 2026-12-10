@@ -42,6 +42,23 @@ export DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}
 # .git is required in both modes. Checked as a path of THIS directory: from a tree without one, git would walk up and find
 # some outer repository.
 [ -e .git ] || { echo "deploy: this directory is not a git repository (no .git) — nothing was done. Deliver the tree with scripts/provision/provision.sh, or run git init and commit it."; exit 1; }
+scenario_dir_from_env=$(grep -E '^WOM_SCENARIOS_DIR=' .env 2>/dev/null | tail -n 1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)
+SCENARIO_DIR=${scenario_dir_from_env:-${WOM_SCENARIOS_DIR:-scenarios}}
+SCENARIO_DIR=${SCENARIO_DIR%/}
+case "$SCENARIO_DIR" in
+  ""|/*|*\\*|*:*|*[!A-Za-z0-9._/-]*|..|../*|*/..|*/../*|*//*)
+    echo "deploy: WOM_SCENARIOS_DIR must stay inside the repository as a relative path without '..' segments: $SCENARIO_DIR"
+    exit 1
+    ;;
+esac
+run_with_scenarios() {
+  docker compose run --rm --no-deps -T \
+    --volume "$SCENARIO_ABS:/app/.instance-scenarios:ro" \
+    --env WOM_SCENARIOS_DIR=/app/.instance-scenarios \
+    --env "WOM_SCENARIOS_ALLOW_EMPTY=$CUSTOM_SCENARIOS" \
+    orchestrator sh -c "$1"
+}
+
 LOCAL=0
 case "${WOM_DEPLOY_MODE:-auto}" in
   local) LOCAL=1 ;;
@@ -101,6 +118,17 @@ else
   echo "   at $(git rev-parse --short HEAD): $(git log -1 --pretty=%s)   (was $PREV)"
 fi
 
+# The selected revision may add, rename or remove scenarios: lint, build and seed must see the same tree.
+[ -d "$SCENARIO_DIR" ] || { echo "deploy: scenario directory not found: $SCENARIO_DIR — nothing was built"; exit 1; }
+SCENARIO_ABS=$(cd -- "$SCENARIO_DIR" && pwd)
+SCENARIO_DIRS=()
+for d in "$SCENARIO_DIR"/*/; do
+  [ -f "${d}scenario.yaml" ] && SCENARIO_DIRS+=("$d")
+done
+CUSTOM_SCENARIOS=0
+[ "$SCENARIO_DIR" = scenarios ] || CUSTOM_SCENARIOS=1
+echo "scenario source: $SCENARIO_DIR (${#SCENARIO_DIRS[@]} scenario(s))"
+
 # A sandbox image that failed to build must stop the deploy here, before anything is restarted: otherwise the stack
 # comes up healthy and every session of that scenario dies with "no such image".
 image_build_failed() {
@@ -129,18 +157,23 @@ npm -w @wom/db exec prisma generate >/dev/null 2>&1 || echo "   warning: prisma 
 
 echo "== scenario lint (a scenario with errors would be skipped silently by the seed and never reach the catalog)"
 # the local binary, not `npx wom`: npx would fetch a package of that name from the registry if node_modules is broken
-if ! ./node_modules/.bin/wom scenario lint scenarios/*/ > "$LOG_DIR/lint.log" 2>&1; then
-  grep -E '✗' "$LOG_DIR/lint.log" | tail -40 || true
-  echo "deploy: SCENARIO LINT FAILED — old containers keep running, nothing was restarted (full log: $LOG_DIR/lint.log)"
-  exit 1
+if [ "${#SCENARIO_DIRS[@]}" -gt 0 ]; then
+  if ! ./node_modules/.bin/wom scenario lint "${SCENARIO_DIRS[@]}" > "$LOG_DIR/lint.log" 2>&1; then
+    grep -E '✗' "$LOG_DIR/lint.log" | tail -40 || true
+    echo "deploy: SCENARIO LINT FAILED — old containers keep running, nothing was restarted (full log: $LOG_DIR/lint.log)"
+    exit 1
+  fi
+  echo "   $(grep -c '^✓' "$LOG_DIR/lint.log" || true) scenario(s) clean"
+else
+  echo "   0 scenario(s) to lint"
 fi
-echo "   $(grep -c '^✓' "$LOG_DIR/lint.log" || true) scenario(s) clean"
 
 echo "== scenario images (tag and build context come from scenario.yaml, the same values the sessions use)"
-for d in scenarios/*/; do
+for d in "${SCENARIO_DIRS[@]}"; do
   ./node_modules/.bin/wom scenario build "$d" > "$LOG_DIR/image-build.log" 2>&1 || image_build_failed "scenario $(basename "$d")" "$LOG_DIR/image-build.log"
   echo "   built $(basename "$d")"
 done
+[ "${#SCENARIO_DIRS[@]}" -gt 0 ] || echo "   0 scenario(s) to build"
 
 echo "== build images (fails loudly: a failed build must never leave the old container running unnoticed)"
 if ! docker compose build > "$LOG_DIR/build.log" 2>&1; then
@@ -153,7 +186,7 @@ grep -E "naming to|Built" "$LOG_DIR/build.log" | tail -5 || true
 echo "== pre-pull public images referenced by scenarios (first heavy session must not wait for docker pull)"
 # inside the new orchestrator image: it carries the docker CLI and the workspace packages, so the host needs no project code for this.
 # Not fatal: a registry hiccup must not block a deploy, the images are pulled on first use anyway; but it is said out loud.
-docker compose run --rm --no-deps -T orchestrator sh -c 'cd /app && npx tsx scripts/prepull-images.ts scenarios' 2>&1 | tail -3 \
+run_with_scenarios 'cd /app && npx tsx scripts/prepull-images.ts "$WOM_SCENARIOS_DIR"' 2>&1 | tail -3 \
   || echo "   warning: pre-pull failed — the first session of a heavy scenario will pull its images itself"
 
 echo "== drain: refuse new sessions while the stack is being replaced (a no-op on an orchestrator that predates the route)"
@@ -229,8 +262,9 @@ fi
 echo "== migrations + seed (one-off container from the new orchestrator image, BEFORE the services restart:"
 echo "   the new code may query new tables at startup, so migrating after the restart crash-loops it)"
 TOUCHED=1
-docker compose run --rm --no-deps -T orchestrator sh -c 'cd /app && npm -w @wom/db run deploy --silent && npm -w @wom/db run seed --silent'
+run_with_scenarios 'cd /app && npm -w @wom/db run deploy --silent'
 MIGRATED=1
+run_with_scenarios 'cd /app && npm -w @wom/db run seed --silent'
 
 echo "== database role of the web application (only when WEB_DB_USER/WEB_DB_PASSWORD are set in .env)"
 bash deploy/db-roles.sh

@@ -1,0 +1,92 @@
+{
+  "uid": "incident",
+  "title": "Обработка заданий и уведомления",
+  "tags": ["incident", "linux", "network"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-45m", "to": "now" },
+  "timepicker": {},
+  "annotations": { "list": [] },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Подключения обработчиков к очереди",
+      "description": "У восьми обработчиков по восемь соединений с очередью.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "min": 0, "max": 64, "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 64 }] } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "refId": "A", "expr": "wom_redial_runner_connections", "legendFormat": "подключено" }, { "refId": "B", "expr": "wom_redial_runner_connections_stable * 64", "legendFormat": "стабильный пул" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Новые соединения на шлюзе",
+      "description": "Скорость приёма соединений и действующий лимит шлюза.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "min": 0, "unit": "cps" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "refId": "A", "expr": "wom_redial_gateway_accept_rate", "legendFormat": "принято/с" }, { "refId": "B", "expr": "wom_redial_gateway_rate_limit", "legendFormat": "лимит/с" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Потери в очереди TCP",
+      "description": "Потери на слушающем сокете за секунду.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "refId": "B", "expr": "wom_redial_listener_drop_rate", "legendFormat": "потери/с" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Обработка и поступление заданий",
+      "description": "Скорость поступления заданий, обработки и изменения длины очереди. Отрицательный прирост означает, что очередь сокращается.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": {}, "overrides": [{ "matcher": { "id": "byName", "options": "в очереди" }, "properties": [{ "id": "unit", "value": "short" }, { "id": "custom.axisPlacement", "value": "right" }] }] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "refId": "A", "expr": "wom_redial_job_completion_rate", "legendFormat": "готово/с" }, { "refId": "B", "expr": "wom_redial_job_enqueue_rate", "legendFormat": "поступило/с" }, { "refId": "C", "expr": "wom_redial_queue_pending", "legendFormat": "в очереди" }, { "refId": "D", "expr": "wom_redial_queue_net_growth_rate", "legendFormat": "прирост/с" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Доставка уведомлений",
+      "description": "Уведомления, доставленные за секунду.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [{ "matcher": { "id": "byName", "options": "deliveries / s" }, "properties": [{ "id": "unit", "value": "ops" }] }] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{ "refId": "B", "expr": "wom_redial_notifier_send_rate", "legendFormat": "доставлено/с" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Проверки сервисов",
+      "description": "Проверяются стабильность соединений, доступность Redis через шлюз, обработка заданий и доставка уведомлений.",
+      "datasource": { "type": "prometheus", "uid": "metrics" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": { "defaults": { "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }, "mappings": [{ "type": "value", "options": { "0": { "text": "Degraded" }, "1": { "text": "Healthy" } } }] }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "textMode": "value", "wideLayout": true, "colorMode": "value", "graphMode": "area", "justifyMode": "auto" },
+      "targets": [{ "refId": "A", "expr": "wom_incident_healthy", "legendFormat": "общая проверка" }, { "refId": "B", "expr": "wom_redial_gateway_policy_intact", "legendFormat": "настройки шлюза" }, { "refId": "C", "expr": "wom_redial_gateway_reachable", "legendFormat": "путь через шлюз" }]
+    },
+    {
+      "id": 7,
+      "type": "logs",
+      "title": "События шлюза и сервисов",
+      "description": "События из проверок сервисов и изменения состояния инцидента.",
+      "datasource": { "type": "loki", "uid": "logs" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 23 },
+      "options": { "showTime": true, "showLabels": false, "showCommonLabels": false, "wrapLogMessage": true, "prettifyLogMessage": false, "enableLogDetails": false, "dedupStrategy": "none", "sortOrder": "Descending", "enableInfiniteScrolling": false },
+      "targets": [{ "refId": "A", "expr": "{source=~\"gateway|runner|notifier|incident|alerts\"}", "queryType": "range", "direction": "backward" }]
+    }
+  ],
+  "links": []
+}

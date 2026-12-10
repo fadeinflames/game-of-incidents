@@ -1,0 +1,117 @@
+{
+  "uid": "incident",
+  "title": "Наблюдаемость кластера prod-ru-1",
+  "description": "Поток remote_write, проверка TLS и доступность компонентов.",
+  "tags": ["incident", "prometheus", "tls"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "10s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {"refresh_intervals": ["10s", "30s", "1m"]},
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Возраст последней записи",
+      "description": "Если с запуска шлюза записей ещё не было, возраст неизвестен. В истории показан рост задержки с момента сбоя.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "s", "mappings":[{"type":"value","options":{"-1":{"text":"Нет записей","color":"red"}}}],"thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 0}, {"color": "yellow", "value": 60}, {"color": "red", "value": 300}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_gateway_last_write_age_seconds{cluster=\"prod-ru-1\"}", "legendFormat": "последняя запись"}],
+      "options": {"legend": {"showLegend": true, "placement": "bottom"}, "tooltip": {"mode": "single", "sort": "none"}}
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Ошибки TLS на шлюзе",
+      "description": "Накопительный счётчик отказов TLS-рукопожатия со стороны шлюза.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_gateway_tls_handshake_errors_total{cluster=\"prod-ru-1\"}", "legendFormat": "ошибки handshake"}],
+      "options": {"legend": {"showLegend": true, "placement": "bottom"}, "tooltip": {"mode": "single", "sort": "none"}}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Приём данных шлюзом",
+      "description": "Количество записей remote_write, принятых после запуска шлюза.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_gateway_writes_total{cluster=\"prod-ru-1\"}", "legendFormat": "принятые записи"}],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area", "justifyMode": "auto"}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Версия сертификата шлюза",
+      "description": "Версия CA, которой шлюз подписывает свой серверный сертификат.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "blue", "value": 1}, {"color": "green", "value": 2}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_gateway_ca_active{cluster=\"prod-ru-1\"}", "legendFormat": "CA шлюза"}],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "none", "justifyMode": "auto"}
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Проверка сертификата",
+      "description": "Prometheus продолжает проверять сертификат шлюза при отправке.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 8},
+      "fieldConfig": {"defaults": {"unit": "bool", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_tls_verified{cluster=\"prod-ru-1\"}", "legendFormat": "TLS проверяется"}],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "none", "justifyMode": "auto"}
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Согласованность доверия",
+      "description": "Сравнение содержимого Secret с CA из сертификата шлюза; сами PEM-данные не публикуются.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 8},
+      "fieldConfig": {"defaults": {"unit": "bool", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "wom_blind_monitoring_trust_store_has_current_ca{cluster=\"prod-ru-1\"}", "legendFormat": "совпадение CA"}],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "none", "justifyMode": "auto"}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Готовность Prometheus и checkout",
+      "description": "Число Ready-реплик по данным API Kubernetes.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 13},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
+      "targets": [
+        {"refId": "A", "expr": "wom_blind_monitoring_prometheus_ready_replicas{cluster=\"prod-ru-1\"}", "legendFormat": "Prometheus Ready"},
+        {"refId": "B", "expr": "wom_blind_monitoring_checkout_ready_replicas{cluster=\"prod-ru-1\"}", "legendFormat": "checkout Ready"}
+      ],
+      "options": {"legend": {"showLegend": true, "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "none"}}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Состояние инцидента",
+      "description": "Сквозной сигнал учитывает свежую запись, безопасную проверку TLS, текущий CA и Ready-компоненты.",
+      "datasource": {"type": "prometheus", "uid": "metrics"},
+      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 13},
+      "fieldConfig": {"defaults": {"unit": "bool", "min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}},
+      "targets": [{"refId": "A", "expr": "wom_incident_healthy{cluster=\"prod-ru-1\"}", "legendFormat": "восстановление"}],
+      "options": {"legend": {"showLegend": false}, "tooltip": {"mode": "single", "sort": "none"}}
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "События доставки и наблюдения",
+      "description": "Короткие сообщения без содержимого Secret и сертификатов.",
+      "datasource": {"type": "loki", "uid": "logs"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 20},
+      "targets": [{"refId": "A", "expr": "{source=~\"security|prometheus|metrics-gateway|alerts\"}", "queryType": "range"}],
+      "options": {"showTime": true, "showLabels": false, "showCommonLabels": false, "wrapLogMessage": true, "prettifyLogMessage": false, "enableLogDetails": false, "sortOrder": "Ascending"}
+    }
+  ],
+  "annotations": {"list": [{"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": true, "hide": true, "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard"}]},
+  "links": []
+}

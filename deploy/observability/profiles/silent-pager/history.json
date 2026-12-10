@@ -1,0 +1,22 @@
+{
+  "minutes":120,
+  "alert":"Магазин и канал оповещений",
+  "series":[
+    {"metric":"wom_incident_healthy","points":[[-120,1],[-20,0],[-19,0]]},
+    {"metric":"store_shoppers_served_60s","points":[[-120,60],[-20,25],[-19,0]]},
+    {"metric":"store_shoppers_abandoned_60s","points":[[-120,0],[-20,0],[-19,57]]},
+    {"metric":"store_shoppers_retrying","points":[[-120,0],[-20,38],[-19,61]]},
+    {"metric":"pager_receiving","points":[[-120,1],[-20,0],[-19,0]]},
+    {"metric":"pager_heartbeat_age_seconds","points":[[-120,5],[-20,52],[-19,112],[-18,172],[-17,232],[-16,292],[-15,352],[-14,412],[-13,472],[-12,532],[-11,592],[-10,652],[-9,712],[-8,772],[-7,832],[-6,892],[-5,952],[-4,1012],[-3,1072],[-2,1132],[-1,1192]],"linear":false},
+    {"metric":"cluster_dns_ready","points":[[-120,2],[-20,1],[-19,0]]},
+    {"metric":"cluster_dns_restarts","points":[[-120,0],[-21,0],[-20,1],[0,13]],"linear":true}
+  ],
+  "logs":[
+    {"minute":-118,"source":"shoppers","line":"INFO 10 s: served=11 gave_up=0 retrying_now=0; attempts: 200=11","repeatEverySec":60,"endMinute":-22},
+    {"minute":-21,"source":"aggregator","line":"ERROR call to recs failed: timeout"},
+    {"minute":-20,"source":"alert-relay","line":"ERROR delivery to the paging provider failed: lookup timed out; next attempt in 60 s","repeatEverySec":60},
+    {"minute":-19,"source":"aggregator","line":"WARN circuit breaker OPEN: prices (5 consecutive failures, last: DNS timeout)"},
+    {"minute":-18,"source":"shoppers","line":"WARN 10 s: served=0 gave_up=10 retrying_now=60; attempts: 502=199","repeatEverySec":30},
+    {"minute":-19,"source":"alert-relay","line":"WARN alert StoreSuccessRate is FIRING: 0 % of shoppers served in the last minute"}
+  ]
+}

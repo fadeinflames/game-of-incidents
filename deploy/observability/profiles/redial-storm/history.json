@@ -1,0 +1,35 @@
+{
+  "minutes": 45,
+  "alert": "Обработка заданий и доставка уведомлений",
+  "series": [
+    { "metric": "wom_incident_healthy", "labels": { "component": "incident" }, "points": [[-45, 1], [-13, 1], [-12, 0], [0, 0]] },
+    { "metric": "wom_redial_runner_connections", "labels": { "component": "runner" }, "points": [[-45, 64], [-13, 64], [-12, 8], [0, 8]] },
+    { "metric": "wom_redial_runner_connections_stable", "labels": { "component": "runner" }, "points": [[-45, 1], [-13, 1], [-12, 0], [0, 0]] },
+    { "metric": "wom_redial_gateway_reachable", "labels": { "component": "gateway" }, "points": [[-45, 1], [-13, 1], [-12, 1], [0, 1]] },
+    { "metric": "wom_redial_gateway_policy_intact", "labels": { "component": "gateway" }, "points": [[-45, 1], [0, 1]] },
+    { "metric": "wom_redial_gateway_accepted_total", "labels": { "component": "gateway" }, "points": [[-45, 12000], [-13, 13800], [-12, 13920], [0, 25440]], "linear": true },
+    { "metric": "wom_redial_gateway_accept_rate", "labels": { "component": "gateway" }, "points": [[-45, 1], [-13, 1], [-12, 16], [0, 16]], "jitter": 0.4 },
+    { "metric": "wom_redial_gateway_rate_limit", "labels": { "component": "gateway" }, "points": [[-45, 16], [0, 16]] },
+    { "metric": "wom_redial_gateway_backlog_limit", "labels": { "component": "gateway" }, "points": [[-45, 64], [0, 64]] },
+    { "metric": "wom_redial_listener_drops_total", "labels": { "component": "gateway" }, "points": [[-45, 40], [-13, 40], [-12, 320], [0, 6520]], "linear": true },
+    { "metric": "wom_redial_listener_drop_rate", "labels": { "component": "gateway" }, "points": [[-45, 0], [-13, 0], [-12, 12], [0, 9]], "jitter": 1 },
+    { "metric": "wom_redial_queue_reachable", "labels": { "component": "queue" }, "points": [[-45, 1], [0, 1]] },
+    { "metric": "wom_redial_queue_pending", "labels": { "component": "queue" }, "points": [[-45, 30], [-13, 35], [-12, 90], [0, 17940]], "jitter": 6 },
+    { "metric": "wom_redial_queue_enqueued_total", "labels": { "component": "queue" }, "points": [[-45, 80000], [-13, 101000], [-12, 101700], [0, 121860]], "linear": true },
+    { "metric": "wom_redial_job_enqueue_rate", "labels": { "component": "queue" }, "points": [[-45, 33], [-13, 33], [-12, 28], [0, 28]], "jitter": 2 },
+    { "metric": "wom_redial_jobs_done_total", "labels": { "component": "queue" }, "points": [[-45, 79800], [-13, 100800], [-12, 101040], [0, 103920]], "linear": true },
+    { "metric": "wom_redial_job_completion_rate", "labels": { "component": "queue" }, "points": [[-45, 32], [-13, 33], [-12, 4], [0, 4]], "jitter": 2 },
+    { "metric": "wom_redial_queue_net_growth_rate", "labels": { "component": "queue" }, "points": [[-45, 1], [-13, 1], [-12, 25], [0, 24]], "jitter": 2 },
+    { "metric": "wom_redial_store_reachable", "labels": { "component": "notifier" }, "points": [[-45, 1], [0, 1]] },
+    { "metric": "wom_redial_notifier_sent_total", "labels": { "component": "notifier" }, "points": [[-45, 30000], [-13, 37600], [-12, 37600], [0, 37600]], "linear": true },
+    { "metric": "wom_redial_notifier_send_rate", "labels": { "component": "notifier" }, "points": [[-45, 4], [-13, 4], [-12, 0], [0, 0]], "jitter": 0.5 }
+  ],
+  "logs": [
+    { "source": "gateway", "line": "{{timestamp}} INFO frontend is accepting connections at the configured rate", "minute": -45, "repeatEverySec": 90, "endMinute": -13 },
+    { "source": "runner", "line": "{{timestamp}} INFO report workers have active queue sessions", "minute": -45, "repeatEverySec": 120, "endMinute": -13 },
+    { "source": "notifier", "line": "{{timestamp}} INFO delivery counter is advancing", "minute": -45, "repeatEverySec": 120, "endMinute": -13 },
+    { "source": "gateway", "line": "{{timestamp}} WARN listener queue is dropping new connections", "minute": -12, "repeatEverySec": 30 },
+    { "source": "runner", "line": "{{timestamp}} WARN report worker pool is below its configured size", "minute": -12, "repeatEverySec": 45 },
+    { "source": "notifier", "line": "{{timestamp}} WARN deliveries are waiting for the store", "minute": -12, "repeatEverySec": 45 }
+  ]
+}

@@ -4,6 +4,7 @@
 # the nightly ones are wom-*.sql.gz, the deploy ones (BACKUP_PREFIX=pre-deploy-) pre-deploy-wom-*.sql.gz, rotated apart.
 # The off-site copy is PULLED by another machine (rsync over ssh), see docs/runbook-prod-install.md §6.
 # Exits non-zero on any failure (systemd marks wom-backup.service failed) and never rotates good dumps out for a bad one.
+# Besides gzip/size checks, requires the platform schema and pg_dump's completion trailer.
 # Optional: BACKUP_AGE_RECIPIENT (an age public key) also writes an encrypted copy of .env next to the dump, because
 # .env is the one thing a database dump cannot bring back (passwords, INTERNAL_TOKEN). Needs `age` on the host.
 # A dump holds password hashes, scenario secrets and client addresses: the directory is 700 and every file 600, owned by the
@@ -27,6 +28,7 @@ BACKUP_AGE_RECIPIENT=$(setting BACKUP_AGE_RECIPIENT "")
 MIN_BYTES=$(setting BACKUP_MIN_BYTES 10240)
 PREFIX=$args_prefix
 KEEP=${args_keep:-$(setting BACKUP_KEEP 14)}
+[[ "$KEEP" =~ ^0*[1-9][0-9]*$ ]] || { echo "backup: FAILED: BACKUP_KEEP must be a positive integer" >&2; exit 1; }
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR" || echo "backup: warning: cannot chmod 700 $BACKUP_DIR (not owned by $(id -un)?): the dumps stay readable by whoever may enter it" >&2
 # dumps written before this change were 644
@@ -41,14 +43,15 @@ size=$(wc -c < "$out.tmp")
 [ "$size" -ge "$MIN_BYTES" ] || fail "the dump is only $size bytes (expected at least $MIN_BYTES)"
 # pg_dump writes this trailer last: a dump cut short (full disk, killed container) can still be a valid gzip stream
 gunzip -c "$out.tmp" | tail -n 20 | grep -c "PostgreSQL database dump complete" >/dev/null || fail "the dump has no completion trailer (truncated)"
+gunzip -c "$out.tmp" | grep -F 'CREATE TABLE public."User"' >/dev/null || fail "the dump has no platform schema (public.User)"
 
 if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -z "$PREFIX" ]; then
   command -v age >/dev/null || fail "BACKUP_AGE_RECIPIENT is set but the age command is not installed (apt install age)"
   age -r "$BACKUP_AGE_RECIPIENT" -o "$BACKUP_DIR/env-$stamp.age.tmp" .env || fail "age could not encrypt .env"
   mv "$BACKUP_DIR/env-$stamp.age.tmp" "$BACKUP_DIR/env-$stamp.age"
-  ls -1t "$BACKUP_DIR"/env-*.age | tail -n +4 | xargs -r rm -f
+  ls -1t "$BACKUP_DIR"/env-*.age | tail -n +4 | xargs -r -d '\n' rm -f --
 fi
 
 mv "$out.tmp" "$out"
-ls -1t "$BACKUP_DIR"/"${PREFIX}"wom-*.sql.gz | tail -n +"$((KEEP + 1))" | xargs -r rm -f
+ls -1tr "$BACKUP_DIR"/"${PREFIX}"wom-*.sql.gz | head -n "-$KEEP" | xargs -r -d '\n' rm -f --
 echo "backup: $out ($(du -h "$out" | cut -f1))"

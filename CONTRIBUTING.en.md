@@ -37,7 +37,7 @@ bash scripts/test/run.sh   # tests of the install and deploy scripts
 
 For scenarios: `npx wom scenario lint scenarios/<name>` and `npx wom scenario test scenarios/<name>` (needs Docker; the regression checks that a fresh stand is unsolved and the reference solution solves it).
 
-CI checks pull requests in the same spirit but without a database; `make verify` remains the deciding check.
+For each pull request, CI starts PostgreSQL 16, applies the migrations, runs the workspace tests and lints the scenarios. Run `make verify` for the full local pre-deployment check.
 
 ## Adding a scenario
 

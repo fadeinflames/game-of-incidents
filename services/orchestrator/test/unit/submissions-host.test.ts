@@ -85,11 +85,10 @@ const SCENARIO = (kind: "container" | "kubernetes") => {
 /** a prisma stub holding one submission; every status write is recorded */
 function prismaFor(archive: Uint8Array, status: SubmissionStatus = SubmissionStatus.UPLOADED) {
   const writes: { where: Record<string, unknown>; data: Record<string, unknown> }[] = [];
-  const row = { id: "sub1", slug: "demo-case", status, archive: Buffer.from(archive), authorId: "u1" };
+  const row = { id: "sub1", slug: "demo-case", status, updatedAt: new Date(0), archive: Buffer.from(archive), authorId: "u1" };
   const prisma = {
     scenarioSubmission: {
       findUnique: vi.fn(async () => row),
-      update: vi.fn(async () => row),
       updateMany: vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         writes.push(args);
         return { count: 1 };
@@ -108,10 +107,10 @@ describe("SubmissionRunner.run", () => {
     const runner = new SubmissionRunner(prisma, new FakeRuntimeProvider(), { dockerSocket: "/nonexistent", host: host({ assertHostReady: refuse }).host });
     await runner.run("sub1");
     expect(refuse).toHaveBeenCalledWith("docker");
-    expect(writes).toHaveLength(1);
-    expect(writes[0].where).toEqual({ id: "sub1", status: SubmissionStatus.TESTING });
-    expect(writes[0].data.status).toBe(SubmissionStatus.FAILED);
-    expect(JSON.stringify(writes[0].data.testReport)).toContain("заканчивается место на диске");
+    expect(writes).toHaveLength(2);
+    expect(writes[1].where).toEqual({ id: "sub1", status: SubmissionStatus.TESTING, updatedAt: writes[0].data.updatedAt });
+    expect(writes[1].data.status).toBe(SubmissionStatus.FAILED);
+    expect(JSON.stringify(writes[1].data.testReport)).toContain("заканчивается место на диске");
   });
 
   it("a kubernetes scenario is checked as kubernetes (the egress guard must be alive)", async () => {
@@ -129,8 +128,8 @@ describe("SubmissionRunner.run", () => {
     const { prisma, writes } = prismaFor(SCENARIO("container"));
     const runner = new SubmissionRunner(prisma, new FakeRuntimeProvider(), { dockerSocket: "/nonexistent", host: host().host });
     await expect(runner.run("sub1")).resolves.toBeUndefined(); // before the fix mkdtempSync threw outside the try and the row stayed TESTING
-    expect(writes).toHaveLength(1);
-    expect(writes[0].data.status).toBe(SubmissionStatus.FAILED);
+    expect(writes).toHaveLength(2);
+    expect(writes[1].data.status).toBe(SubmissionStatus.FAILED);
   });
 
   it("the verdict is written only while the row is still TESTING: a moderator's decision made meanwhile is not overwritten", async () => {
@@ -138,7 +137,7 @@ describe("SubmissionRunner.run", () => {
     const { prisma, writes } = prismaFor(SCENARIO("container"));
     const runner = new SubmissionRunner(prisma, new FakeRuntimeProvider(), { dockerSocket: "/nonexistent", host: host({ assertHostReady: vi.fn(async () => Promise.reject(new Error("x"))) }).host });
     await runner.run("sub1");
-    for (const w of writes) expect(w.where).toMatchObject({ status: SubmissionStatus.TESTING });
+    expect(writes[1].where).toEqual({ id: "sub1", status: SubmissionStatus.TESTING, updatedAt: writes[0].data.updatedAt });
   });
 });
 
@@ -156,7 +155,7 @@ describe("a test that never ends or never wrote its verdict", () => {
     runner.enqueue("next");
     await vi.waitFor(() => expect(seen).toEqual(["hangs", "next"]), { timeout: 3000 });
     const failed = writes.find((w) => w.where.id === "hangs");
-    expect(failed?.where).toEqual({ id: "hangs", status: SubmissionStatus.TESTING });
+    expect(failed?.where).toEqual({ id: "hangs", status: SubmissionStatus.TESTING, updatedAt: expect.any(Date) });
     expect(failed?.data.status).toBe(SubmissionStatus.FAILED);
     expect(JSON.stringify(failed?.data.testReport)).toContain("лимит времени");
   });
@@ -164,14 +163,15 @@ describe("a test that never ends or never wrote its verdict", () => {
   it("failStuck fails a TESTING row nobody owns, and leaves the one being tested and the queued ones alone", async () => {
     quiet();
     const { prisma, writes, raw } = prismaFor(SCENARIO("container"));
-    raw.scenarioSubmission.findMany.mockResolvedValue([{ id: "orphan" }, { id: "running" }, { id: "queued" }] as never);
+    const updatedAt = new Date("2026-10-03T10:00:00Z");
+    raw.scenarioSubmission.findMany.mockResolvedValue([{ id: "orphan", updatedAt }, { id: "running" }, { id: "queued" }] as never);
     const runner = new SubmissionRunner(prisma, new FakeRuntimeProvider(), { dockerSocket: "/nonexistent", host: host().host });
     const inner = runner as unknown as { current: string | null; queue: string[] };
     inner.current = "running";
     inner.queue.push("queued");
     expect(await runner.failStuck(60_000, new Date("2026-10-03T12:00:00Z"))).toEqual(["orphan"]);
     expect(writes.map((w) => w.where.id)).toEqual(["orphan"]);
-    expect(writes[0].where).toEqual({ id: "orphan", status: SubmissionStatus.TESTING });
+    expect(writes[0].where).toEqual({ id: "orphan", status: SubmissionStatus.TESTING, updatedAt });
     // the query only looks at rows that have not moved for the grace period
     const q = raw.scenarioSubmission.findMany.mock.calls[0] as unknown as [{ where: { status: string; updatedAt: { lt: Date } } }];
     expect(q[0].where.status).toBe(SubmissionStatus.TESTING);

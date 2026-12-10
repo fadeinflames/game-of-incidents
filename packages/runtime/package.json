@@ -1,6 +1,6 @@
 {
   "name": "@wom/runtime",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "dockerode": "^4.0.2"
+    "dockerode": "^5.0.1"
   },
   "devDependencies": {
     "@types/dockerode": "^3.3.31",

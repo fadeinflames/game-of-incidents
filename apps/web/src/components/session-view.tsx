@@ -12,7 +12,9 @@ import { startPoller } from "@/lib/poller";
 import { postJson, POST_TIMEOUT_MS } from "@/lib/post-json";
 import { Badge, SESSION_TONE } from "./badge";
 import { Markdown } from "./markdown";
-import { Terminal } from "./terminal";
+import { SessionWorkspace } from "./session-workspace";
+import { SessionTimeline } from "./session-timeline";
+import { TerminalTabs } from "./terminal-tabs";
 import { useFocusWhen } from "./use-focus";
 import { useNow } from "./use-now";
 
@@ -24,6 +26,7 @@ type Props = {
   scenario: {
     slug: string;
     title: string;
+    isPublished: boolean;
     difficulty: "JUNIOR" | "MIDDLE" | "SENIOR";
     brief: Doc;
     /** cheat sheet + pre-reading: a third column beside the terminal on wide screens, a collapsed block otherwise */
@@ -44,6 +47,10 @@ type Props = {
   wsBase: string;
   /** the feedback link from CONTACT_URL (read on the server); null when none is configured */
   contactUrl: string | null;
+  /** server-side scenario allowlist result; never read an environment variable in the browser */
+  observabilityEnabled?: boolean;
+  /** safe, server-projected history; raw SessionEvent payloads never reach this component */
+  timeline?: import("@/lib/session-timeline").SessionTimelineEntry[];
 };
 
 /**
@@ -80,6 +87,10 @@ const POLL_TIMEOUT_MS = 15_000;
 
 const OVER = new Set<PlayerSession["status"]>(["FINISHED", "EXPIRED", "KILLED", "FAILED"]);
 
+export function shouldRefreshOnSessionEnd(status: PlayerSession["status"], wasOver: boolean) {
+  return OVER.has(status) && !wasOver;
+}
+
 // provisioning phases reported by the runtime (SandboxPhase) and the orchestrator ("queued", "break"); a new runtime phase fails the type check here
 type Phase = SandboxPhase | "queued" | "break";
 const PHASE_LABEL = {
@@ -105,6 +116,12 @@ function fmtExpected(sec: number) {
 function fmt(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function RemainingTime({ expiresAt, serverNow }: { expiresAt: string | null; serverNow: number }) {
+  const now = useNow(serverNow, expiresAt !== null);
+  if (!expiresAt) return null;
+  return <span className="text-xs tabular-nums" style={{ color: "var(--muted)" }}>До удаления {fmt(new Date(expiresAt).getTime() - now)}</span>;
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -209,6 +226,11 @@ export function Timers({ session, durationMin, over, serverNow }: { session: Pla
   );
 }
 
+export function focusResultSummary(summary: HTMLElement, reducedMotion: boolean) {
+  summary.focus({ preventScroll: true });
+  summary.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+}
+
 /**
  * The stand is deleted at expiresAt and cannot be extended: say so while there is still time to check.
  * The live region is always in the page and the warning comes into it, so a screen reader speaks it (a region that
@@ -282,8 +304,11 @@ function HintsPanel({
   onOpen: (level: number, penalty: number) => void;
 }) {
   return (
-    <section className="panel p-4 text-sm max-lg:order-3">
-      <h2 className="mb-2 font-semibold">💡 Подсказки</h2>
+    <section id="session-hints" className="panel scroll-mt-24 p-4 text-sm max-lg:order-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="font-semibold">💡 Подсказки</h2>
+        <a href="#session-terminal" className="text-xs underline lg:hidden">К терминалу ↑</a>
+      </div>
       <ol className="flex flex-col gap-2">
         {hints.map((h) => (
           <li key={h.level} className="rounded-md border border-[var(--border)] bg-inset/50 p-2">
@@ -310,14 +335,14 @@ function HintsPanel({
   );
 }
 
-export function SessionView({ initial, scenario, openedHints, debrief, sources, serverNow, wsBase, contactUrl }: Props) {
+export function SessionView({ initial, scenario, openedHints, debrief, sources, serverNow, wsBase, contactUrl, observabilityEnabled = false, timeline = [] }: Props) {
   const router = useRouter();
+  const [wideTerminal, setWideTerminal] = useState(false);
   const [session, setSession] = useState<PlayerSession>(initial);
   const [result, setResult] = useState<GraderResult | null>(initial.result);
-  // the result panel sits above the terminal and opens itself on every new result
-  const [resultOpen, setResultOpen] = useState(true);
   const resultRef = useRef<HTMLDetailsElement>(null);
-  // counts the verdicts received in this view; each one moves the focus to the panel, which has just appeared or changed
+  const returnToResultPending = useRef(false);
+  // Only checks requested here should move focus, never a poll or a page load.
   const [resultTick, setResultTick] = useState(0);
   const checkRef = useRef<HTMLButtonElement>(null);
   const [hints, setHints] = useState<Record<number, string>>(openedHints);
@@ -342,6 +367,13 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
   };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const resetOnMobile = () => { if (!desktop.matches) setWideTerminal(false); };
+    resetOnMobile();
+    desktop.addEventListener("change", resetOnMobile);
+    return () => desktop.removeEventListener("change", resetOnMobile);
+  }, []);
   const wasOver = useRef(OVER.has(initial.status));
   // true when the page was opened on a session that is already over: nothing then moves the focus to the debrief
   const openedOver = useRef(OVER.has(initial.status));
@@ -377,7 +409,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
       applySession(s);
       setOffline(false);
     } catch {
-      setOffline(true);
+      if (seq >= shown.current) setOffline(true);
     }
   }, [session.id, applySession]);
 
@@ -402,7 +434,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
 
   // when the session ends, re-render on the server to receive the debrief
   useEffect(() => {
-    if (OVER.has(session.status) && !wasOver.current) {
+    if (shouldRefreshOnSessionEnd(session.status, wasOver.current)) {
       wasOver.current = true;
       router.refresh();
     }
@@ -411,15 +443,20 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
   // the clocks (Timers, TtlWarning, StartupProgress) tick on their own: this component does not re-render every second
   const over = OVER.has(session.status);
 
-  // the verdict: the panel is the place to read it, so the focus goes there
+  // A slow check must not interrupt someone who has already resumed typing in the terminal.
   useEffect(() => {
-    if (resultTick === 0) return;
-    const panel = resultRef.current;
-    if (!panel) return;
-    panel.querySelector("summary")?.focus({ preventScroll: true });
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+    if (resultTick === 0 || (document.activeElement !== document.body && document.activeElement !== checkRef.current)) return;
+    const summary = resultRef.current?.querySelector("summary");
+    if (!summary) return;
+    focusResultSummary(summary, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }, [resultTick]);
+
+  useEffect(() => {
+    if (wideTerminal || !returnToResultPending.current) return;
+    returnToResultPending.current = false;
+    const summary = resultRef.current?.querySelector("summary");
+    if (summary) focusResultSummary(summary, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }, [wideTerminal]);
 
   // The session ended while the page was open: the terminal that held the focus is gone, so the debrief (or, when there
   // is none, the note that the stand is deleted) takes it. Both panels carry the ref; a page opened on a finished session is left alone.
@@ -446,7 +483,6 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
       newest();
       applySession(data.session);
       setResult(data.result);
-      setResultOpen(true);
       setResultTick((t) => t + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -494,6 +530,9 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
   }
 
   const running = session.status === "RUNNING" || session.status === "CHECKING";
+  useEffect(() => {
+    if (!running) setWideTerminal(false);
+  }, [running]);
   const nextHint = scenario.hints.find((h) => !session.hintsUsed.includes(h.level));
   const provisioning = session.status === "REQUESTED" || session.status === "PROVISIONING";
   const phases: readonly string[] = PHASES[scenario.startup.kind];
@@ -506,17 +545,77 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
     return true;
   }, []);
 
-  return (
-    <div
-      className={
-        "grid gap-4 lg:h-[calc(100dvh-7.75rem)] lg:min-h-[520px] lg:grid-cols-[420px_1fr] " +
-        // with reference material the page breaks out of the 72rem app container: brief | terminal | reference
-        (scenario.reference ? "xl:relative xl:left-1/2 xl:w-[min(100vw-3rem,1700px)] xl:-translate-x-1/2 xl:grid-cols-[400px_1fr_320px]" : "")
-      }
+  function returnToResult() {
+    returnToResultPending.current = true;
+    setWideTerminal(false);
+  }
+
+  // Live results scroll with the brief, so even a long list cannot resize the terminal.
+  // Keep the native disclosure state between attempts and open the final result above the debrief.
+  const resultPanel = result && (
+    <details
+      ref={resultRef}
+      open={over}
+      className={`panel spoiler group shrink-0 px-3 py-2 text-sm [overflow-wrap:anywhere] ${running ? "max-lg:order-2" : ""}`}
+      style={{
+        borderColor: `color-mix(in srgb, ${resultTone} 55%, var(--border))`,
+        background: `linear-gradient(180deg, color-mix(in srgb, ${resultTone} 10%, var(--panel-2)), var(--panel) 80%)`,
+      }}
+      data-testid="check-result"
     >
+      <summary className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
+        <span className={running ? "sr-only" : undefined}>Результат проверки:</span>
+        {result.status === "error" ? (
+          <span style={{ color: "var(--bad)" }}>проверка не удалась</span>
+        ) : (
+          <span style={{ color: result.passed ? "var(--ok)" : "var(--bad)" }}>
+            {result.passed ? "Решено" : "Не решено"} · {result.criteria.filter((c) => c.ok).length} из {result.criteria.length}
+          </span>
+        )}
+        {session.score != null && (
+          <span className="font-normal" style={{ color: "var(--muted)" }}>
+            · Баллы: <strong className="text-[var(--text)]">{session.score}</strong> / 100
+          </span>
+        )}
+        <span className="ml-auto text-xs font-medium text-accent underline underline-offset-2">
+          <span className="group-open:hidden">Подробнее</span>
+          <span className="hidden group-open:inline">Скрыть</span>
+        </span>
+      </summary>
+      <div className="mt-2">
+        {result.status === "error" ? (
+          <p style={{ color: "var(--bad)" }}>Проверка не удалась: {result.error}. Попробуй ещё раз.</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {result.criteria.map((c) => (
+              <li key={c.id} className="flex gap-2 rounded-md px-2 py-1" style={{ background: `color-mix(in srgb, ${c.ok ? "var(--ok)" : "var(--bad)"} 9%, transparent)` }}>
+                <span style={{ color: c.ok ? "var(--ok)" : "var(--bad)" }}>
+                  <span aria-hidden="true">{c.ok ? "✔" : "✘"}</span>
+                  <span className="sr-only">{c.ok ? "выполнено: " : "не выполнено: "}</span>
+                </span>
+                <span>{c.message}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
+
+  return (
+    <SessionWorkspace wide={wideTerminal} reference={scenario.reference && (
+      <aside className="hidden xl:flex xl:min-h-0 xl:flex-col xl:overflow-y-auto" data-testid="reference">
+        <section className="panel p-4 text-sm">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            📎 Справка
+          </p>
+          <CollapsibleDoc doc={scenario.reference} />
+        </section>
+      </aside>
+    )}>
       {/* on wide screens the brief scrolls inside its own column while the terminal stays put */}
       {/* below lg the aside dissolves into the grid: title and status, then the terminal, then the brief and the helps */}
-      <aside className="flex flex-col gap-4 max-lg:contents lg:min-h-0 lg:overflow-y-auto lg:pr-1">
+      <aside id="session-brief-pane" className="flex min-w-0 flex-col gap-4 max-lg:contents lg:min-h-0 lg:overflow-y-auto lg:pr-1">
         <section className="panel tile shrink-0 p-4 max-lg:order-1" style={tone(DIFFICULTY_TONE[scenario.difficulty])}>
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             <span className="pill pill-dot">{DIFFICULTY[scenario.difficulty]}</span>
@@ -547,6 +646,8 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             </p>
           )}
         </section>
+
+        {running && resultPanel}
 
         <section id="brief" className="panel scroll-mt-4 p-4 text-sm max-lg:order-3">
           <CollapsibleDoc doc={scenario.brief} testId="brief" />
@@ -581,7 +682,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
         )}
 
         {scenario.hints.length > 0 && (
-          <HintsPanel hints={scenario.hints} opened={hints} nextLevel={nextHint?.level ?? null} canOpen={running} busy={busy} focusLevel={focusHint} onOpen={openHint} />
+          <HintsPanel hints={scenario.hints} opened={hints} nextLevel={nextHint?.level ?? null} canOpen={session.status === "RUNNING"} busy={busy} focusLevel={focusHint} onOpen={openHint} />
         )}
 
         {scenario.reference && (
@@ -595,21 +696,55 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
 
       </aside>
 
-      <section className="flex min-h-[520px] flex-col gap-3 max-lg:order-2 lg:min-h-0">
+      <section id="session-terminal" className="flex min-h-[520px] min-w-0 flex-col gap-3 max-lg:order-2 lg:min-h-0">
         {/* on a phone the buttons stay on screen while the terminal scrolls */}
         {/* it sticks under the app header, not behind it (--nav-h is its measured height) */}
         <div data-sticky-actions className="flex flex-wrap items-center gap-2 max-lg:sticky max-lg:top-[var(--nav-h)] max-lg:z-10 max-lg:bg-[var(--bg)] max-lg:py-2">
-          <button ref={checkRef} className="btn btn-primary" onClick={check} disabled={!running || busy !== null} data-testid="check">
-            {busy === "check" ? "Проверяем…" : "✓ Проверить"}
-          </button>
+          {!over && (
+            <button ref={checkRef} className="btn btn-primary" onClick={check} disabled={session.status !== "RUNNING" || busy !== null} data-testid="check">
+              {busy === "check" || session.status === "CHECKING" ? "Проверяем…" : "✓ Проверить"}
+            </button>
+          )}
+          {running && (
+            <button type="button" className="btn hidden px-3 py-1.5 text-xs lg:inline-flex"
+              onClick={() => setWideTerminal((wide) => !wide)} data-testid={wideTerminal ? "restore-brief" : "wide-terminal"}>
+              {wideTerminal ? "Вернуть бриф" : "На всю ширину"}
+            </button>
+          )}
+          {wideTerminal && running && (
+            <>
+              {result && (
+                <button type="button" className="btn px-2 py-1 text-xs"
+                  aria-label={result.status === "error"
+                    ? "Вернуть бриф к ошибке проверки"
+                    : `Вернуть бриф к результату проверки: выполнено ${result.criteria.filter((c) => c.ok).length} из ${result.criteria.length} критериев`}
+                  onClick={returnToResult} data-testid="wide-result">
+                  {result.status === "error" ? "Проверка не удалась" : `${result.criteria.filter((c) => c.ok).length} из ${result.criteria.length}`}
+                </button>
+              )}
+              <RemainingTime expiresAt={session.expiresAt} serverNow={serverNow} />
+              {offline && <span className="text-xs" style={{ color: "var(--accent)" }} role="status">Нет связи с платформой</span>}
+            </>
+          )}
           {!over && (
             <button className="btn" onClick={stop} disabled={busy !== null} data-testid="stop" title="Стенд удалится, откроется разбор с эталонным решением">
               {provisioning ? "Остановить" : "Сдаться и открыть разбор"}
             </button>
           )}
-          {(session.status === "FAILED" || session.status === "EXPIRED") && (
+          {observabilityEnabled && running && (
+            <a
+              className="btn no-underline"
+              href={`/grafana/${encodeURIComponent(session.id)}/d/incident/incident?from=now-2h&to=now`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-grafana"
+            >
+              Открыть Grafana ↗
+            </a>
+          )}
+          {over && scenario.isPublished && (
             <Link className="btn btn-primary no-underline" href={`/scenarios/${scenario.slug}`} data-testid="restart">
-              Запустить заново
+              {session.status === "FAILED" || session.status === "EXPIRED" ? "Запустить заново" : "Повторить сценарий"}
             </Link>
           )}
           {over && (
@@ -617,7 +752,12 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
               К сценариям
             </Link>
           )}
-          <a href="#brief" className="text-xs lg:hidden">
+          {scenario.hints.length > 0 && (
+            <a href="#session-hints" className="text-xs underline lg:hidden" data-testid="jump-hints">
+              Подсказки ↓
+            </a>
+          )}
+          <a href="#brief" className="text-xs underline lg:hidden">
             Бриф ↓
           </a>
           {error && (
@@ -628,7 +768,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
         </div>
         {(running || contactUrl) && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
-            {running && <span>Когда проверка пройдена, сессия завершается и стенд удаляется. «Сдаться» делает то же и сразу открывает разбор.</span>}
+            {running && <span>Проверять можно сколько угодно раз без штрафа. Успешная проверка завершает сессию и удаляет стенд. «Сдаться» открывает разбор сразу.</span>}
             {contactUrl && (
               <span className="ml-auto">
                 <a href={contactUrl} target="_blank" rel="noreferrer" data-testid="report-problem" style={{ color: "var(--muted)" }}>
@@ -643,59 +783,14 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
           </div>
         )}
         <TtlWarning running={running} expiresAt={session.expiresAt} serverNow={serverNow} />
-        {/* a live region that exists before the result does: the new result is read out, the panel below is not.
+        {/* a live region that exists before the result does: the new result is read out, the panel itself is not.
             The attempt number makes a repeated "не решено" a new text, so it is spoken again; the unmet criteria are named */}
         <p className="sr-only" role="status" data-testid="check-announce">
           {checkAnnouncement(result, session.checkAttempts)}
         </p>
-        {result && (
-          <details
-            ref={resultRef}
-            open={resultOpen}
-            onToggle={(e) => setResultOpen((e.currentTarget as HTMLDetailsElement).open)}
-            className="panel spoiler px-4 py-3 text-sm"
-            style={{
-              borderColor: `color-mix(in srgb, ${resultTone} 55%, var(--border))`,
-              background: `linear-gradient(180deg, color-mix(in srgb, ${resultTone} 10%, var(--panel-2)), var(--panel) 80%)`,
-            }}
-            data-testid="check-result"
-          >
-            <summary className="flex items-center gap-2 font-semibold">
-              <span>Результат проверки:</span>
-              {result.status === "error" ? (
-                <span style={{ color: "var(--bad)" }}>проверка не удалась</span>
-              ) : (
-                <span style={{ color: result.passed ? "var(--ok)" : "var(--bad)" }}>
-                  {result.passed ? "Решено" : "Не решено"} · {result.criteria.filter((c) => c.ok).length} из {result.criteria.length}
-                </span>
-              )}
-              {session.score != null && (
-                <span className="font-normal" style={{ color: "var(--muted)" }}>
-                  · Баллы: <strong className="text-[var(--text)]">{session.score}</strong> / 100
-                </span>
-              )}
-            </summary>
-            <div className="mt-2">
-              {result.status === "error" ? (
-                <p style={{ color: "var(--bad)" }}>Проверка не удалась: {result.error}. Попробуй ещё раз.</p>
-              ) : (
-                <ul className="flex flex-col gap-1">
-                  {result.criteria.map((c) => (
-                    <li key={c.id} className="flex gap-2 rounded-md px-2 py-1" style={{ background: `color-mix(in srgb, ${c.ok ? "var(--ok)" : "var(--bad)"} 9%, transparent)` }}>
-                      <span style={{ color: c.ok ? "var(--ok)" : "var(--bad)" }}>
-                        <span aria-hidden="true">{c.ok ? "✔" : "✘"}</span>
-                        <span className="sr-only">{c.ok ? "выполнено: " : "не выполнено: "}</span>
-                      </span>
-                      <span>{c.message}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </details>
-        )}
+        {!running && resultPanel}
         {running ? (
-          <Terminal sessionId={session.id} wsBase={wsBase} onExit={focusCheck} />
+          <TerminalTabs key={session.id} sessionId={session.id} wsBase={wsBase} onExit={focusCheck} />
         ) : provisioning ? (
           <StartupProgress
             phase={session.startupPhase}
@@ -710,6 +805,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             // the session is over: the debrief takes the terminal's place
             <section ref={setEndPanel} tabIndex={-1} aria-label="Разбор" className="panel min-h-0 flex-1 overflow-y-auto p-4 text-sm">
               <CollapsibleDoc doc={debrief} testId="debrief" />
+              {over && <SessionTimeline events={timeline} />}
               {sources.length > 0 && (
                 <div className="mt-4 border-t border-[var(--border)] pt-3 text-xs" style={{ color: "var(--muted)" }} data-testid="sources">
                   <p className="mb-1">По мотивам реального инцидента. Тексты сценария наши, оригинальный разбор:</p>
@@ -727,21 +823,14 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             </section>
           ) : (
             <div ref={setEndPanel} tabIndex={-1} className="panel flex flex-1 items-center justify-center text-sm" style={{ color: "var(--muted)" }}>
-              {over ? "Окружение удалено." : STATUS_LABEL[session.status]}
+              <div className="w-full">
+                <p>{over ? "Окружение удалено." : STATUS_LABEL[session.status]}</p>
+                {over && <SessionTimeline events={timeline} />}
+              </div>
             </div>
           )
         )}
       </section>
-      {scenario.reference && (
-        <aside className="hidden xl:flex xl:min-h-0 xl:flex-col xl:overflow-y-auto" data-testid="reference">
-          <section className="panel p-4 text-sm">
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              📎 Справка
-            </p>
-            <CollapsibleDoc doc={scenario.reference} />
-          </section>
-        </aside>
-      )}
-    </div>
+    </SessionWorkspace>
   );
 }

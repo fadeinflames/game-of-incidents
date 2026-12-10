@@ -1,0 +1,46 @@
+version: 2
+slug: zone-isolation
+title: "Одна зона молчит"
+summary: "Пользователи не могут открыть отчёт, хотя все поды готовы. Найди, где прерывается запрос, и верни пользователям последнюю версию отчёта."
+type: "Kubernetes, Python, networking"
+difficulty: MIDDLE
+durationMin: 25
+tags: [kubernetes, networking, chaos-engineering, availability, observability]
+contextJson:
+  infra: "Изолированный учебный Kubernetes-кластер. В namespace zone-isolation работают API отчётов и два независимых хранилища, размещённых в разных зонах."
+  services: ["reports-api", "report-store-west", "report-store-east"]
+  setup: "С начала смены версию API не меняли. Последний отчёт доступен в двух репликах."
+  time: "Будний день, 14:20"
+eventsJson:
+  - {t: 0, type: alert, title: "Отчёты стали недоступны", body: "Пользователи получают ошибки при открытии отчёта. Проверь путь запроса и содержимое данных."}
+  - {t: 3, type: event, title: "Проверки процессов зелёные", body: "API и оба процесса хранения отвечают на локальную проверку готовности. Это не подтверждает выдачу отчёта через API."}
+hintsJson:
+  - {level: 1, penalty: 0, text: "Сопоставь свежие события reports-api с ответами хранилищ и посмотри, какой маршрут выбран для новых запросов."}
+  - {level: 2, penalty: 5, text: "Проверка готовности не проходит через хранилище. Сравни живой маршрут в ConfigMap/report-route с логами запросов и доступностью обеих зон."}
+  - {level: 3, penalty: 15, text: "Переведи новые запросы на живое хранилище изменением ConfigMap/report-route. Затем проверь отчёт через API и оставь NetworkChaos активным: данные реплик должны остаться неизменными."}
+actionsJson: []
+brief: brief.md
+debrief: debrief.md
+test: {baseline: fail}
+environment:
+  kind: kubernetes
+  image: wom-tools:dev
+  cluster:
+    nodes: 1
+    chaosMesh: true
+    playerServiceAccount: {name: report-responder, namespace: zone-isolation}
+  manifests: ./k8s
+  images:
+    - python:3.12-alpine
+    - cr.chaos-mesh.dev/chaos-mesh/chaos-mesh:v2.8.9
+    - cr.chaos-mesh.dev/chaos-mesh/chaos-daemon:v2.8.9
+  break: break.sh
+  check: check.sh
+  solve: solve.sh
+  ttlMin: 50
+  startup: {expectedSec: 150, note: "Кластер поднимает API и две реплики данных, затем проверяет исходную выдачу эталонного отчёта."}
+  resources: {cpus: 1, memoryMb: 384, pids: 256}
+  network: {egress: none}
+  shell: {user: oncall, cwd: /home/oncall, shell: /bin/bash, sudo: false}
+  hostname: report-console
+  writable: ["/home"]

@@ -34,6 +34,29 @@ describe("normalizeCapability", () => {
 });
 
 describe("DockerRuntimeProvider.create", () => {
+  it.each([true, false])("cleans up a container whose start failed (own network: %s)", async (ownsNetwork) => {
+    const { provider, createContainer } = stubbed();
+    const remove = vi.fn(async () => {});
+    const removeNetwork = vi.spyOn(provider, "removeNetwork").mockResolvedValue();
+    createContainer.mockResolvedValue({ start: async () => { throw new Error("start failed"); }, remove } as unknown as Docker.Container);
+
+    await expect(provider.create({ ...spec([]), networkId: ownsNetwork ? undefined : "shared" })).rejects.toThrow("start failed");
+    expect(remove).toHaveBeenCalledWith({ force: true, v: true });
+    if (ownsNetwork) expect(removeNetwork).toHaveBeenCalledWith("net");
+    else expect(removeNetwork).not.toHaveBeenCalled();
+  });
+
+  it("releases a sandbox if provisioning is cancelled while Docker starts it", async () => {
+    const { provider, createContainer } = stubbed();
+    const abort = new AbortController();
+    const remove = vi.fn(async () => {});
+    createContainer.mockResolvedValue({ start: async () => abort.abort(), remove } as unknown as Docker.Container);
+    const removeNetwork = vi.spyOn(provider, "removeNetwork").mockResolvedValue();
+    await expect(provider.create({ ...spec([]), signal: abort.signal })).rejects.toThrow();
+    expect(remove).toHaveBeenCalledWith({ force: true, v: true });
+    expect(removeNetwork).toHaveBeenCalledWith("net");
+  });
+
   it.each(["SYS_ADMIN", "CAP_SYS_ADMIN", "sys_admin", "cap_sys_ptrace", " CAP_NET_ADMIN", "CAP_CAP_SYS_ADMIN", "cap_all"])(
     "refuses the forbidden capability %j before touching the daemon",
     async (cap) => {

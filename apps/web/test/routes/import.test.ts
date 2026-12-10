@@ -30,6 +30,17 @@ describe("POST /api/import", () => {
     expect(upsert.upsertImportRecord).toHaveBeenCalledTimes(1);
   });
 
+  it("continues to import unversioned legacy files", async () => {
+    const res = await POST(jsonRequest("/api/import", { scenarios: v1.scenarios }));
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses an unsupported version before writing any scenarios", async () => {
+    const res = await POST(jsonRequest("/api/import", { ...v1, version: 3 }));
+    expect(res.status).toBe(400);
+    expect(upsert.upsertImportRecord).not.toHaveBeenCalled();
+  });
+
   it("answers 409 and writes nothing when a v1 file would replace a live v2 scenario", async () => {
     db.tx.scenario.findMany.mockResolvedValue([{ slug: "cert-expired", schemaVersion: 2 }]);
     const res = await POST(jsonRequest("/api/import", v1));

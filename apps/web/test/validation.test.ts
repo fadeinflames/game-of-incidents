@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { passwordProblem, registerSchema } from "@/lib/validation";
+import { loginSchema, passwordProblem, registerSchema } from "@/lib/validation";
 
 describe("password policy", () => {
   it("refuses leaked passwords, repeats and the username", () => {
@@ -10,6 +10,13 @@ describe("password policy", () => {
 
   it("accepts an ordinary passphrase", () => {
     expect(passwordProblem("correct horse battery", "alice")).toBeNull();
+  });
+
+  it("checks UTF-8 bytes at registration while preserving login for existing passwords", () => {
+    const limit = "Ёж".repeat(18);
+    expect(registerSchema.safeParse({ username: "alice", password: limit }).success).toBe(true);
+    expect(passwordProblem(limit + "a", "alice")).toContain("72 байт");
+    expect(loginSchema.safeParse({ identity: "alice", password: limit + "a" }).success).toBe(true);
   });
 
   it("is applied by the register schema with the message for the user", () => {

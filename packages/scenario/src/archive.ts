@@ -2,7 +2,7 @@
 // Defensive: path traversal, absolute paths, symlink-ish entries, size and file-count caps.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Inflate } from "fflate";
+import { Inflate, ZipPassThrough } from "fflate";
 
 export const ZIP_MAX_BYTES = 5 * 1024 * 1024;
 export const EXTRACT_MAX_BYTES = 20 * 1024 * 1024;
@@ -13,7 +13,7 @@ export class ArchiveError extends Error {}
 
 export type ExtractedScenario = { dir: string; files: number; bytes: number };
 
-type ZipEntry = { name: string; method: number; packed: number; size: number; dataStart: number };
+type ZipEntry = { name: string; method: number; checksum: number; packed: number; size: number; dataStart: number };
 
 const BROKEN = "не удалось распаковать zip";
 const ZIP64 = "zip64-архивы не поддерживаются";
@@ -52,6 +52,7 @@ function readCentralDirectory(zip: Uint8Array): ZipEntry[] {
     if (dv.getUint32(pos, true) !== 0x02014b50) throw new ArchiveError(BROKEN);
     const flags = dv.getUint16(pos + 8, true);
     const method = dv.getUint16(pos + 10, true);
+    const checksum = dv.getUint32(pos + 16, true);
     const packed = dv.getUint32(pos + 20, true);
     const size = dv.getUint32(pos + 24, true);
     const nameLen = dv.getUint16(pos + 28, true);
@@ -63,7 +64,7 @@ function readCentralDirectory(zip: Uint8Array): ZipEntry[] {
     if (dv.getUint32(local, true) !== 0x04034b50) throw new ArchiveError(BROKEN);
     const dataStart = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
     if (dataStart + packed > zip.byteLength) throw new ArchiveError(BROKEN);
-    entries.push({ name, method, packed, size, dataStart });
+    entries.push({ name, method, checksum, packed, size, dataStart });
   }
   return entries;
 }
@@ -126,6 +127,11 @@ export function extractScenarioZip(zip: Uint8Array, dir: string): ExtractedScena
         throw asArchiveError(e);
       }
     }
+    // The pass-through computes ZIP CRC-32 without copying or recompressing the extracted bytes.
+    const checksum = new ZipPassThrough(entry.name);
+    checksum.ondata = () => {};
+    checksum.push(data, true);
+    if ((checksum.crc >>> 0) !== entry.checksum) throw new ArchiveError(`не совпала контрольная сумма файла: ${entry.name}`);
     try {
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, data, { mode: 0o644 });

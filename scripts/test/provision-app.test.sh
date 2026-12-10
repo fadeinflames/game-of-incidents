@@ -151,6 +151,9 @@ assert_eq "an incomplete address is not accepted: exit 2" 2 $rc
 out=$(run_setup --domain game.example.com --registration maybe --dry-run); rc=$?
 assert_eq "--registration maybe: exit 2" 2 $rc
 assert_contains "--registration says what is allowed" "$out" "open или closed"
+out=$(run_setup --domain game.example.com --scenarios-dir scenarios-private --dry-run); rc=$?
+assert_eq "a custom source requires an explicit smoke decision" 2 $rc
+assert_contains "the safe custom-source smoke mode is named" "$out" "--smoke none"
 out=$(run_setup --domain game.example.com --smoke everything --dry-run); rc=$?
 assert_eq "--smoke everything: exit 2" 2 $rc
 out=$(run_setup --domain game.example.com --admin-user 'a b' --dry-run); rc=$?
@@ -317,6 +320,10 @@ assert_eq "contact URL set" mailto:help@example.com "$(env_value CONTACT_URL)"
 assert_eq "admin name set (lower-cased)" boss "$(env_value ADMIN_USERNAME)"
 assert_eq "admin e-mail set" boss@example.com "$(env_value ADMIN_EMAIL)"
 assert_eq "secrets still the same" "$before" "$(grep -E '^(POSTGRES_PASSWORD|INTERNAL_TOKEN|DATABASE_URL)=' "$TREE/.env")"
+out=$(run_setup --domain game.example.com --scenarios-dir scenarios-private --inactive-account-days 0 --smoke none); rc=$?
+assert_eq "instance content and account policy options exit 0" 0 $rc
+assert_eq "custom scenario source is saved" scenarios-private "$(env_value WOM_SCENARIOS_DIR)"
+assert_eq "account auto-disable is saved" 0 "$(env_value INACTIVE_ACCOUNT_DAYS)"
 out=$(run_setup --domain other.example.org); rc=$?
 assert_eq "a changed domain without --yes is refused: exit 2" 2 $rc
 assert_contains "the refusal names both domains" "$out" "game.example.com"

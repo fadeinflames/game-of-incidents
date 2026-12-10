@@ -286,7 +286,7 @@ export function lintBundle(b: ScenarioBundle): LintIssue[] {
       err("image-source", `images: ${ref} is an image of the platform itself; only ${ownImages}<tag> and public images are allowed`);
       continue;
     }
-    if (!ALLOWED_REGISTRIES.includes(registryOf(ref))) err("image-registry", `images: ${ref} comes from a registry outside the allowlist (${ALLOWED_REGISTRIES.join(", ")})`);
+    if (!ALLOWED_REGISTRIES.includes(registryOf(ref)) && !/^cr\.chaos-mesh\.dev\/chaos-mesh\/chaos-(?:mesh|daemon):v2\.8\.9$/.test(ref)) err("image-registry", `images: ${ref} comes from a registry outside the allowlist (${ALLOWED_REGISTRIES.join(", ")})`);
     if (isFloatingImage(ref)) warn("image-unpinned", `images: ${ref} has no tag or uses :latest; pin a version (or @sha256:) so the regression stays reproducible`);
   }
   if (env.setup) err("setup-unsupported", "environment.setup is not executed by the platform; bake the preparation into the image or do it in break.sh");

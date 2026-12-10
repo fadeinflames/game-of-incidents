@@ -47,11 +47,10 @@ function runtimeFor(opts: { repairs: boolean }) {
 
 function prismaFor(status: SubmissionStatus = SubmissionStatus.UPLOADED, zip: Uint8Array = archive()) {
   const writes: { where: Record<string, unknown>; data: Record<string, unknown> }[] = [];
-  const row = { id: "sub1", slug: "run-case", status, archive: Buffer.from(zip), authorId: "u1" };
+  const row = { id: "sub1", slug: "run-case", status, updatedAt: new Date(0), archive: Buffer.from(zip), authorId: "u1" };
   const prisma = {
     scenarioSubmission: {
       findUnique: vi.fn(async () => row),
-      update: vi.fn(async (args: { data: Record<string, unknown> }) => (writes.push({ where: { id: "sub1" }, data: args.data }), row)),
       updateMany: vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => (writes.push(args), { count: 1 })),
     },
   };
@@ -72,6 +71,19 @@ async function run(runner: SubmissionRunner) {
 const tmpLeft = () => readdirSync(os.tmpdir()).filter((n) => n.startsWith("wom-sub-"));
 
 describe("SubmissionRunner.run: the whole way", () => {
+  it("refuses uploaded Chaos Mesh scenarios before a build or regression", async () => {
+    const yaml = files["scenario.yaml"]!.replace("  image: wom-scenario/run-case:v1",
+      "  kind: kubernetes\n  image: wom-tools:dev\n  manifests: ./k8s\n  cluster: { nodes: 1, chaosMesh: true, playerServiceAccount: { name: demo, namespace: lab } }");
+    const { db, writes } = prismaFor(SubmissionStatus.UPLOADED, archive({
+      "scenario.yaml": yaml, "k8s/lab.yaml": "apiVersion: v1\nkind: Namespace\nmetadata: { name: lab }\n",
+    }));
+    const h = host();
+    await run(new SubmissionRunner(db, runtimeFor({ repairs: true }), { dockerSocket: "/nonexistent", host: h }));
+    expect(writes.at(-1)!.data.status).toBe(SubmissionStatus.FAILED);
+    expect(JSON.stringify(writes.at(-1)!.data.testReport)).toContain("Chaos Mesh");
+    expect(h.assertHostReady).not.toHaveBeenCalled();
+  });
+
   it("a scenario whose regression passes ends PASSED with the report and the record that was tested", async () => {
     vi.spyOn(logger, "info").mockImplementation(() => {});
     const before = tmpLeft();
@@ -83,7 +95,8 @@ describe("SubmissionRunner.run: the whole way", () => {
     expect(h.assertHostReady).toHaveBeenCalledWith("docker");
     expect(writes[0].data).toMatchObject({ status: SubmissionStatus.TESTING });
     const verdict = writes.at(-1)!;
-    expect(verdict.where).toEqual({ id: "sub1", status: SubmissionStatus.TESTING }); // only while the row is still TESTING
+    expect(writes[0].where).toEqual({ id: "sub1", status: SubmissionStatus.UPLOADED, updatedAt: new Date(0) });
+    expect(verdict.where).toEqual({ id: "sub1", status: SubmissionStatus.TESTING, updatedAt: writes[0].data.updatedAt });
     expect(verdict.data.status).toBe(SubmissionStatus.PASSED);
     const report = verdict.data.testReport as { ok: boolean; steps: { name: string; ok: boolean }[] };
     expect(report.ok).toBe(true);
@@ -134,5 +147,14 @@ describe("SubmissionRunner.run: the whole way", () => {
     prisma.scenarioSubmission.findUnique.mockResolvedValue(null as never);
     await run(new SubmissionRunner(db, runtimeFor({ repairs: true }), { dockerSocket: "/nonexistent", host: host() }));
     expect(writes).toEqual([]);
+  });
+
+  it("skips the build when another decision wins the status change", async () => {
+    const { db, prisma } = prismaFor();
+    prisma.scenarioSubmission.updateMany.mockResolvedValueOnce({ count: 0 });
+    const h = host();
+    await run(new SubmissionRunner(db, runtimeFor({ repairs: true }), { dockerSocket: "/nonexistent", host: h }));
+    expect(prisma.scenarioSubmission.updateMany).toHaveBeenCalledTimes(1);
+    expect(h.assertHostReady).not.toHaveBeenCalled();
   });
 });

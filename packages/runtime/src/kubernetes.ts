@@ -67,6 +67,7 @@ export function isPlatformImage(img: string): boolean {
 
 /** why `img` may not be pulled, or null */
 export function pullDenial(img: string): string | null {
+  if (/^cr\.chaos-mesh\.dev\/chaos-mesh\/chaos-(?:mesh|daemon):v2\.8\.9$/.test(img)) return null;
   if (isPlatformImage(img)) return `image ${img} is built by the platform and is not present on this host; it is never pulled`;
   const { registry } = splitRegistry(img);
   if (!PULL_REGISTRIES.includes(registry)) return `image ${img} would be pulled from ${registry}; allowed registries: ${PULL_REGISTRIES.join(", ")}`;
@@ -172,6 +173,11 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
   async create(spec: SandboxSpec): Promise<SandboxHandle> {
     const k = spec.kubernetes;
     if (!k) throw new Error("KubernetesRuntimeProvider needs spec.kubernetes");
+    const chaosImage = process.env.WOM_CHAOS_RUNNER_IMAGE;
+    if (k.chaosMesh && (!chaosImage || !k.playerServiceAccount)) throw new Error("Chaos Mesh requires a configured runner and restricted playerServiceAccount");
+    if (k.playerServiceAccount && ![k.playerServiceAccount.name, k.playerServiceAccount.namespace].every(
+      v => typeof v === "string" && /^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/.test(v)
+    )) throw new Error("Invalid player service account");
     // built first: a rejected nodeImage must fail before anything is created
     const config = kindConfig(k.nodes, k.nodeImage, k.workerLabels);
     const sessionId = spec.labels[SESSION_LABEL] ?? String(Date.now());
@@ -241,21 +247,33 @@ export class KubernetesRuntimeProvider implements RuntimeProvider {
       });
       handle.containerId = tools.containerId;
       const home = "/home/oncall";
-      const seed = await this.docker.runScript(
-        tools,
-        `#!/bin/sh
+      const seedPlayer = async (credentials: string) => {
+        if (!credentials.trim() || credentials.includes("__KC__")) throw new Error("Invalid player credentials");
+        const seed = await this.docker.runScript(
+          tools,
+          `#!/bin/sh
 set -e
 u=$(getent passwd | awk -F: '$3>=1000 && $1!="nobody"{print $1; exit}')
 h=$(getent passwd "$u" | cut -d: -f6); [ -n "$h" ] || h=${home}
 mkdir -p "$h/.kube"
 cat > "$h/.kube/config" <<'__KC__'
-${kubeconfig}__KC__
+${credentials.trimEnd()}
+__KC__
 chown -R "$u" "$h/.kube"; chmod 600 "$h/.kube/config"
 echo "kubeconfig -> $h/.kube/config ($u)"`,
-        { user: "root", timeoutMs: 30_000, signal: spec.signal },
-      );
-      stopIfAborted();
-      if (seed.exitCode !== 0) throw new Error(`seeding kubeconfig into the tools container failed: ${seed.stderr.slice(0, 300)}`);
+          { user: "root", timeoutMs: 30_000, signal: spec.signal },
+        );
+        stopIfAborted();
+        if (seed.exitCode !== 0) throw new Error(`seeding kubeconfig into the tools container failed: ${seed.stderr.slice(0, 300)}`);
+      };
+      if (!k.playerServiceAccount) await seedPlayer(kubeconfig);
+      if (k.chaosMesh) {
+        const installed = await this.runInRunner(handle, "set -eu\n/usr/local/bin/install-chaos", {
+          user: "root", timeoutMs: 180_000, signal: spec.signal,
+        }, chaosImage!);
+        stopIfAborted();
+        if (installed.exitCode !== 0) throw new Error(`Chaos Mesh failed to start: ${installed.stderr.slice(-500)}`);
+      }
 
       // 4. manifests via a runner (the orchestrator itself never talks to the apiserver)
       if (k.manifests.length) {
@@ -272,6 +290,20 @@ kubectl wait --for=condition=Available deployment --all --all-namespaces --timeo
         );
         stopIfAborted();
         if (r.exitCode !== 0) throw new Error(`applying manifests failed: ${(r.stderr || r.stdout).slice(-600)}`);
+      }
+      if (k.playerServiceAccount) {
+        const { namespace, name } = k.playerServiceAccount;
+        // Never put admin credentials in the participant's container, even during startup.
+        const token = await this.runScript(handle, `set -eu
+token=$(kubectl -n ${namespace} create token ${name} --duration=5h)
+kubectl config view --raw --minify -o json | jq -ce --arg token "$token" --arg ns ${namespace} '
+{apiVersion:"v1",kind:"Config",clusters:[{name:"training",cluster:.clusters[0].cluster}],
+contexts:[{name:"training",context:{cluster:"training",user:"player",namespace:$ns}}],
+"current-context":"training",users:[{name:"player",user:{token:$token}}]}'`,
+          { user: "root", timeoutMs: 30_000, signal: spec.signal });
+        stopIfAborted();
+        if (token.exitCode !== 0 || !token.stdout.trim()) throw new Error("Cannot issue player service account token");
+        await seedPlayer(token.stdout);
       }
       return handle;
     } catch (err) {
@@ -305,9 +337,13 @@ kubectl wait --for=condition=Available deployment --all --all-namespaces --timeo
 
   /** break/check/solve: ephemeral runner container with the admin kubeconfig; never the user's tools container */
   async runScript(h: SandboxHandle, script: string, opts: ScriptOptions): Promise<ExecResult> {
+    return this.runInRunner(h, script, opts, this.toolsImage);
+  }
+
+  private async runInRunner(h: SandboxHandle, script: string, opts: ScriptOptions, image: string): Promise<ExecResult> {
     if (!h.kubeconfig) throw new Error("handle has no kubeconfig");
     const runner = await this.docker.create({
-      image: this.toolsImage,
+      image,
       writable: [],
       tmpfs: { "/tmp": "size=64m", "/run": "size=8m" },
       capAdd: RUNNER_CAPS,

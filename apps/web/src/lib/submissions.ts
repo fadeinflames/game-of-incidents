@@ -18,6 +18,19 @@ export const MAX_SUBMISSIONS = 20;
 /** the regular scenario and its teaching copy are published together, so both slugs belong to the author */
 export const scenarioSlugs = (slug: string) => [slug, slug + TUTORIAL_SUFFIX];
 
+/** A standalone slug can also be the generated teaching copy of an existing submission. */
+export function overlappingSlugs(slug: string) {
+  const names = scenarioSlugs(slug);
+  if (slug.endsWith(TUTORIAL_SUFFIX)) names.push(slug.slice(0, -TUTORIAL_SUFFIX.length));
+  return names;
+}
+
+export async function lockScenarioSlugs(tx: Prisma.TransactionClient, slug: string) {
+  for (const name of scenarioSlugs(slug)) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"slug:" + name}))`;
+  }
+}
+
 export type StoreResult = { ok: true; id: string } | { ok: false; status: number; error: string };
 
 export async function storeSubmission(
@@ -28,13 +41,19 @@ export async function storeSubmission(
   return prisma.$transaction(async (tx): Promise<StoreResult> => {
     // two uploads of one author at once must not both pass the count below
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"submission:" + authorId}))`;
+    // The first upload reserves the slug against other authors, including concurrent uploads and approvals.
+    await lockScenarioSlugs(tx, slug);
 
-    const owners = await tx.scenario.findMany({ where: { slug: { in: scenarioSlugs(slug) } }, select: { authorId: true } });
+    const related = overlappingSlugs(slug);
+    const owners = await tx.scenario.findMany({ where: { slug: { in: related } }, select: { authorId: true } });
     if (owners.some((o) => o.authorId !== authorId)) return { ok: false, status: 409, error: `slug «${slug}» уже занят другим автором, выбери другой` };
-    const rival = await tx.scenarioSubmission.findFirst({ where: { slug, authorId: { not: authorId }, status: { in: PENDING_STATUSES } }, select: { id: true } });
+    const rival = await tx.scenarioSubmission.findFirst({ where: { slug: { in: related }, authorId: { not: authorId }, status: { in: PENDING_STATUSES } }, select: { id: true } });
     if (rival) return { ok: false, status: 409, error: `slug «${slug}» уже занят заявкой другого автора, выбери другой` };
 
-    const own = await tx.scenarioSubmission.findMany({ where: { authorId }, select: { id: true, slug: true, status: true }, orderBy: { createdAt: "asc" } });
+    // A runner or moderator must not change a replaceable row to TESTING or APPROVED before the deletion below.
+    const own = await tx.$queryRaw<{ id: string; slug: string; status: SubmissionStatus }[]>`
+      SELECT id, slug, status FROM "ScenarioSubmission" WHERE "authorId" = ${authorId} ORDER BY "createdAt", id FOR UPDATE
+    `;
     if (own.some((s) => s.slug === slug && s.status === SubmissionStatus.TESTING)) {
       return { ok: false, status: 409, error: "Эта заявка сейчас проверяется. Дождись результата и загрузи новую версию." };
     }

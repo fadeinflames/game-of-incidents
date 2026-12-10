@@ -1,0 +1,122 @@
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  isolation: isolate;
+  overflow: hidden;
+  border-block: 1px solid var(--border);
+}
+
+.instrument {
+  display: grid;
+  place-items: center;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.dial {
+  position: relative;
+  width: min(100%, 17rem);
+  aspect-ratio: 1;
+  padding: .5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--inset);
+}
+
+.dial::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0 auto;
+  width: 16px;
+  height: 24px;
+  margin-inline: auto;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: var(--accent);
+}
+
+.disc {
+  --dial-face: #363b3a;
+  --dial-face-alt: #262a29;
+  --dial-selected: #67512d;
+  --dial-steel: #91938a;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.hub {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  display: grid;
+  align-content: center;
+  width: 27%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--inset);
+  text-align: center;
+}
+
+.hub strong {
+  color: var(--text);
+  font: 600 clamp(1.25rem, 4vw, 1.9rem)/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hub > span {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.controls {
+  min-width: 0;
+  align-self: center;
+  padding: clamp(1.2rem, 4vw, 2.5rem);
+}
+
+.heading {
+  margin: 0;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  line-height: 1.12;
+  font-weight: 550;
+  letter-spacing: -.025em;
+}
+
+.note {
+  max-width: 46ch;
+  margin-top: .75rem;
+  color: var(--muted);
+  font-size: .9375rem;
+  line-height: 1.55;
+}
+
+.spin {
+  min-height: 44px;
+  margin-top: 1rem;
+}
+
+.spin[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.result {
+  margin-top: 1.25rem;
+}
+
+@media (min-width: 48rem) {
+  .panel {
+    grid-template-columns: minmax(17rem, .8fr) minmax(0, 1fr);
+  }
+  .instrument {
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+  }
+  .dial {
+    width: min(100%, 21.25rem);
+  }
+}

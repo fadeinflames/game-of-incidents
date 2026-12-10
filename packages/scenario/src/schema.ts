@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 const jsonObject = z.record(z.string(), z.unknown());
+const dnsLabel = z.string().max(63).regex(/^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/, "slug: lowercase letters, digits and dashes, 3-64 chars");
 const absPath = z.string().regex(/^\/[^\0]*$/, "must be an absolute path");
 // Mount points are compared with the immutable prefixes as plain strings, so they must already be in normal form:
@@ -93,11 +94,17 @@ export const environmentSchema = z
     cluster: z
       .object({
         nodes: z.number().int().min(1).max(4).default(1),
+        chaosMesh: z.boolean().optional(),
+        playerServiceAccount: z.object({ name: dnsLabel, namespace: dnsLabel }).strict().optional(),
         /** labels for worker nodes in order (e.g. topology.kubernetes.io/zone); the control-plane keeps kind's defaults */
         workerLabels: z.array(z.record(z.string().min(1), z.string().min(1))).max(3).optional(),
         nodeImage: z.string().regex(NODE_IMAGE_RE, "cluster.nodeImage: only kindest/node:vX.Y.Z (optionally @sha256:<digest>)").default(DEFAULT_NODE_IMAGE),
       })
       .strict()
+      .refine((cluster) => !cluster.chaosMesh || !!cluster.playerServiceAccount, {
+        path: ["playerServiceAccount"],
+        message: "Chaos Mesh requires a restricted playerServiceAccount",
+      })
       .optional(),
     /** kubernetes only: directory with *.yaml applied in name order (inlined by the loader) */
     manifests: folderPath.optional(),
@@ -306,5 +313,6 @@ export const importFileV2Schema = z.object({
   scenarios: z.array(importRecordSchema).min(1).max(100),
 });
 export const importFileV1Schema = z.object({
+  version: z.literal(1).optional(),
   scenarios: z.array(scenarioV1Schema).min(1).max(100),
 });

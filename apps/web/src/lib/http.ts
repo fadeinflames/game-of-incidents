@@ -33,7 +33,7 @@ export async function readBodyCapped(req: Request, maxBytes: number): Promise<Ui
   return Buffer.concat(chunks);
 }
 
-export async function readJson<T = unknown>(req: Request, opts: { maxBytes?: number } = {}): Promise<ReadJsonResult<T>> {
+export async function readJson(req: Request, opts: { maxBytes?: number } = {}): Promise<ReadJsonResult<Record<string, unknown>>> {
   const maxBytes = opts.maxBytes ?? DEFAULT_JSON_MAX_BYTES;
   const type = req.headers.get("content-type") ?? "";
   if (!type.toLowerCase().includes("application/json")) {
@@ -44,7 +44,9 @@ export async function readJson<T = unknown>(req: Request, opts: { maxBytes?: num
   const raw = new TextDecoder().decode(bytes);
   if (!raw.trim()) return { ok: false, response: badRequest("Пустое тело запроса") };
   try {
-    return { ok: true, data: JSON.parse(raw) as T };
+    const data = JSON.parse(raw);
+    if (data === null || typeof data !== "object" || Array.isArray(data)) return { ok: false, response: badRequest("Ожидается JSON-объект") };
+    return { ok: true, data };
   } catch {
     return { ok: false, response: badRequest("Некорректный JSON") };
   }

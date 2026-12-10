@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { PassThrough } from "node:stream";
 import Docker from "dockerode";
 import { summarizeDockerDf, type DockerDiskUsage } from "./disk-usage";
@@ -88,12 +89,14 @@ export class DockerRuntimeProvider implements RuntimeProvider {
       return name;
     });
     for (const p of [...spec.writable, ...Object.keys(spec.tmpfs)]) {
-      if (!p.startsWith("/") || p.includes("..") || isImmutablePath(p)) throw new Error(`path ${p} cannot be writable or a tmpfs in a sandbox`);
+      if (!p.startsWith("/") || p.endsWith("/") || p.includes("\0") || posix.normalize(p) !== p || isImmutablePath(p)) {
+        throw new Error(`path ${p} cannot be writable or a tmpfs in a sandbox`);
+      }
     }
     const labels = { ...spec.labels, [SANDBOX_LABEL]: SANDBOX_LABEL_VALUE };
     const ownsNetwork = !spec.networkId;
     const networkId = spec.networkId ?? (await this.createInternalNetwork(`wom-sb-${spec.labels[SESSION_LABEL] ?? Date.now()}`, labels)).id;
-    let container: Docker.Container;
+    let container: Docker.Container | undefined;
     try {
       const volumes: Record<string, object> = {};
       for (const p of spec.writable) volumes[p] = {};
@@ -119,8 +122,12 @@ export class DockerRuntimeProvider implements RuntimeProvider {
           Mounts: PLATFORM_MOUNTS,
         },
       });
+      if (spec.signal?.aborted) throw new ProvisioningAborted();
       await container.start();
+      if (spec.signal?.aborted) throw new ProvisioningAborted();
     } catch (err) {
+      // start() can fail after Docker has allocated the container and its anonymous volumes.
+      await container?.remove({ force: true, v: true }).catch(() => {});
       if (ownsNetwork) await this.removeNetwork(networkId).catch(() => {});
       throw err;
     }

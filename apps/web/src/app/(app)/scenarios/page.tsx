@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { prisma } from "@wom/db";
 import { parseSources, sourceAttributions } from "@wom/scenario";
 import { requireUser } from "@/lib/auth";
-import { FINAL_SESSION_STATUSES } from "@/lib/labels";
+import { ACTIVE_SESSION_STATUSES, FINAL_SESSION_STATUSES } from "@/lib/labels";
 import { getCapacity } from "@/lib/capacity";
 import { ScenariosView, type ScenarioCard } from "@/components/scenarios-view";
 import { parseEnvironment } from "../scenario-json";
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Сценарии" };
 
 export default async function ScenariosPage() {
   const user = await requireUser();
-  const [all, solved, tried] = await Promise.all([
+  const [all, solved, tried, activeSession, capacity] = await Promise.all([
     prisma.scenario.findMany({
       where: { isPublished: true },
       orderBy: { createdAt: "asc" },
@@ -20,6 +20,11 @@ export default async function ScenariosPage() {
     // what this person has already done: the best score of a solved scenario and a mark for any finished attempt
     prisma.trainingSession.groupBy({ by: ["scenarioId"], where: { userId: user.id, status: "FINISHED" }, _max: { score: true } }),
     prisma.trainingSession.groupBy({ by: ["scenarioId"], where: { userId: user.id, status: { in: [...FINAL_SESSION_STATUSES] } } }),
+    prisma.trainingSession.findFirst({
+      where: { userId: user.id, status: { in: [...ACTIVE_SESSION_STATUSES] } },
+      select: { id: true, expiresAt: true, scenario: { select: { title: true } } },
+    }),
+    getCapacity(),
   ]);
   const bestScore = new Map(solved.map((r) => [r.scenarioId, r._max.score]));
   const triedIds = new Set(tried.map((r) => r.scenarioId));
@@ -46,7 +51,10 @@ export default async function ScenariosPage() {
     }];
   });
 
-  const capacity = await getCapacity();
-
-  return <ScenariosView scenarios={scenarios} capacity={capacity} />;
+  return <ScenariosView
+    scenarios={scenarios}
+    capacity={capacity}
+    activeSession={activeSession && { id: activeSession.id, expiresAt: activeSession.expiresAt?.toISOString() ?? null, scenario: activeSession.scenario }}
+    serverNow={Date.now()}
+  />;
 }

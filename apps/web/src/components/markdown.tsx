@@ -1,6 +1,7 @@
 import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CopyableCodeBlock } from "./copyable-code-block";
 
 type Children = { children?: React.ReactNode };
 
@@ -14,6 +15,7 @@ const COMPONENTS = {
   h4: ({ children }: Children) => <h5>{children}</h5>,
   h5: ({ children }: Children) => <h6>{children}</h6>,
   img: ({ alt }: { alt?: string }) => (alt ? <span>{alt}</span> : null),
+  pre: ({ children }: Children) => <CopyableCodeBlock>{children}</CopyableCodeBlock>,
   table: ({ children }: Children) => (
     <div className="table-wrap">
       <table>{children}</table>

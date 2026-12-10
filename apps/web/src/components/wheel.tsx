@@ -1,180 +1,166 @@
 "use client";
 
-// The Wheel of Misfortune: a spinning wheel that picks one scenario from the filtered pool (user story 2).
-// The pick is made up front with crypto randomness; the animation just lands on it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// The pick is made before the wheel turns. Each eligible scenario owns one equal sector.
+import { useEffect, useRef, useState } from "react";
+import styles from "./wheel.module.css";
 
 type Item = { id: string; title: string; difficulty: "JUNIOR" | "MIDDLE" | "SENIOR" };
 
-// the wheel is drawn in a fixed 340 px coordinate space; the canvas backing store is scaled up for dense screens
 const SIZE = 340;
-const SEGMENTS = 8;
+const TURN = 2 * Math.PI;
+const plural = new Intl.PluralRules("ru");
+const scenarioNoun = { one: "сценарий", few: "сценария", many: "сценариев" } as const;
 
-/** the colors come from the CSS tokens (globals.css), so the wheel follows the palette */
-function readPalette() {
-  const css = getComputedStyle(document.documentElement);
-  const get = (name: string) => css.getPropertyValue(name).trim();
-  return {
-    segments: Array.from({ length: SEGMENTS }, (_, i) => get(`--wheel-${i + 1}`)),
-    ink: get("--bg"),
-    hub: get("--panel"),
-    hubBorder: get("--border"),
-  };
+function drawWheel(canvas: HTMLCanvasElement, scenarios: Item[], rotation = 0, selected?: number) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !scenarios.length) return;
+  const css = getComputedStyle(canvas);
+  const color = (name: string) => css.getPropertyValue(name).trim();
+  const faces = [color("--dial-face"), color("--dial-face-alt")];
+  const rim = color("--dial-steel");
+  const accent = color("--accent");
+  const ink = color("--inset");
+  const text = color("--text");
+  const selectedFace = color("--dial-selected");
+  const radius = SIZE / 2;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.height = Math.round(SIZE * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.translate(radius, radius);
+
+  const sector = TURN / scenarios.length;
+  const gap = Math.min(0.006, sector / 8);
+  scenarios.forEach((scenario, i) => {
+    const start = i * sector;
+    const end = start + sector;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, radius - 3, start, end);
+    ctx.closePath();
+    ctx.fillStyle = i === selected ? selectedFace : faces[i % faces.length];
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 8, start + gap, end - gap);
+    ctx.strokeStyle = i === selected ? accent : rim;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Crowded sectors cannot fit legible names. The result card always shows the full title.
+    if (scenarios.length <= 12) {
+      ctx.save();
+      const wideSector = scenarios.length <= 2;
+      const middle = start + sector / 2;
+      if (wideSector) {
+        // One or two names fit across the dial. Counter-rotate them at rest, including after a spin.
+        const at = scenarios.length === 1 ? -Math.PI / 2 - rotation : middle;
+        ctx.translate(102 * Math.cos(at), 102 * Math.sin(at));
+        ctx.rotate(-rotation);
+      } else {
+        ctx.rotate(middle);
+        ctx.translate(radius - 20, 0);
+      }
+      ctx.fillStyle = text;
+      ctx.font = wideSector ? "500 16px system-ui, sans-serif" : "600 13px system-ui, sans-serif";
+      ctx.textAlign = wideSector ? "center" : "right";
+      ctx.textBaseline = "middle";
+      const width = wideSector ? 224 : 102;
+      let label = scenario.title;
+      if (ctx.measureText(label).width > width) {
+        while (label.length && ctx.measureText(label + "…").width > width) label = label.slice(0, -1);
+        label = label.trimEnd() + "…";
+      }
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+  });
 }
 
 export function Wheel<T extends Item>({ scenarios, render }: { scenarios: T[]; render: (s: T) => React.ReactNode }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [angle, setAngle] = useState(0); // radians, current rotation
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const animation = useRef<Animation | null>(null);
+  const angle = useRef(0);
   const [spinning, setSpinning] = useState(false);
   const [chosen, setChosen] = useState<T | null>(null);
-  const raf = useRef<number | null>(null);
-  // the state above lags a render behind a click: a double click would start two animations before `spinning` is true
-  const busy = useRef(false);
-  const palette = useRef<ReturnType<typeof readPalette> | null>(null);
   const n = scenarios.length;
-  const seg = useMemo(() => (n ? (2 * Math.PI) / n : 0), [n]);
+  const noun = scenarioNoun[plural.select(n) as keyof typeof scenarioNoun] ?? "сценариев";
 
-  // reset when the pool changes; a spin still running was aimed at the old pool, so it is cancelled, not allowed to land on a scenario the filter has just removed
   useEffect(() => {
-    if (raf.current) cancelAnimationFrame(raf.current);
-    raf.current = null;
-    busy.current = false;
-    setSpinning(false);
     setChosen(null);
-    setAngle(0);
+    setSpinning(false);
+    angle.current = 0;
+    if (canvas.current) {
+      canvas.current.style.transform = "";
+      drawWheel(canvas.current, scenarios);
+    }
+    return () => {
+      animation.current?.cancel();
+      animation.current = null;
+    };
   }, [scenarios]);
 
-  const draw = useCallback(() => {
-    const c = canvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    palette.current ??= readPalette();
-    const { segments, ink, hub, hubBorder } = palette.current;
-    const dpr = window.devicePixelRatio || 1;
-    if (c.width !== Math.round(SIZE * dpr)) {
-      c.width = Math.round(SIZE * dpr);
-      c.height = Math.round(SIZE * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const r = SIZE / 2;
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    if (!n) return;
-    ctx.save();
-    ctx.translate(r, r);
-    ctx.rotate(angle);
-    scenarios.forEach((s, i) => {
-      const a0 = i * seg;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, r - 6, a0, a0 + seg);
-      ctx.closePath();
-      ctx.fillStyle = segments[i % segments.length];
-      ctx.fill();
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      // label along the segment's middle radius
-      ctx.save();
-      ctx.rotate(a0 + seg / 2);
-      ctx.textAlign = "right";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = ink;
-      ctx.font = `600 ${n > 8 ? 12 : 14}px system-ui, sans-serif`;
-      const label = s.title.length > 26 ? s.title.slice(0, 25) + "…" : s.title;
-      ctx.fillText(label, r - 18, 0);
-      ctx.restore();
-    });
-    ctx.restore();
-    // hub
-    ctx.beginPath();
-    ctx.arc(r, r, 22, 0, 2 * Math.PI);
-    ctx.fillStyle = hub;
-    ctx.fill();
-    ctx.strokeStyle = hubBorder;
-    ctx.stroke();
-  }, [angle, n, scenarios, seg]);
-
-  useEffect(() => {
-    draw();
-  }, [draw]);
-
-  const spin = () => {
-    if (busy.current || !n) return;
-    busy.current = true;
-    setChosen(null);
-    const idx = new Uint32Array(1);
-    crypto.getRandomValues(idx);
-    const pick = idx[0] % n;
-    // pointer sits at the top (-90°); segment `pick` must end centred under it
-    const target = -Math.PI / 2 - (pick * seg + seg / 2);
-    // prefers-reduced-motion: no long spinning, the wheel just turns to the pick
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const turns = 5 + Math.floor(Math.random() * 3);
-    const start = angle;
-    // spin clockwise several full turns then land; calm: the equivalent landing angle nearest to where the wheel stands
-    const end = calm ? target + 2 * Math.PI * Math.round((start - target) / (2 * Math.PI)) : target - 2 * Math.PI * turns;
-    const duration = calm ? 600 : 3800 + Math.random() * 800;
-    const t0 = performance.now();
-    setSpinning(true);
-    const step = (now: number) => {
-      const t = Math.min(1, (now - t0) / duration);
-      const eased = 1 - Math.pow(1 - t, 3); // cubic ease-out
-      setAngle(start + (end - start) * eased);
-      if (t < 1) raf.current = requestAnimationFrame(step);
-      else {
-        raf.current = null;
-        busy.current = false;
-        setSpinning(false);
-        setChosen(scenarios[pick]);
-      }
+  function spin() {
+    const disc = canvas.current;
+    if (!disc || animation.current || !n) return;
+    const pick = crypto.getRandomValues(new Uint32Array(1))[0] % n;
+    const target = -Math.PI / 2 - ((pick + 0.5) * TURN) / n;
+    const start = angle.current;
+    const finish = () => {
+      drawWheel(disc, scenarios, target, pick);
+      disc.style.transform = `rotate(${target}rad)`;
+      angle.current = target;
+      animation.current = null;
+      setSpinning(false);
+      setChosen(scenarios[pick]);
     };
-    raf.current = requestAnimationFrame(step);
-  };
 
-  useEffect(() => () => {
-    if (raf.current) cancelAnimationFrame(raf.current);
-  }, []);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finish();
+      return;
+    }
+    if (chosen) drawWheel(disc, scenarios, angle.current);
+    setChosen(null);
+    setSpinning(true);
+    const end = target - TURN * (5 + Math.floor(Math.random() * 3));
+    const rotation = disc.animate(
+      [{ transform: `rotate(${start}rad)` }, { transform: `rotate(${end}rad)` }],
+      { duration: 3800 + Math.random() * 800, easing: "cubic-bezier(.13,.72,.24,1)" },
+    );
+    animation.current = rotation;
+    rotation.onfinish = () => {
+      if (animation.current === rotation) finish();
+    };
+  }
 
-  if (!n) return <p style={{ color: "var(--muted)" }}>Под фильтр ничего не попало, колесу нечего крутить.</p>;
+  if (!n) return <p className="text-muted">Под фильтр ничего не попало, колесу нечего крутить.</p>;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-      <div className="flex flex-col items-center gap-4">
-        <div className="relative aspect-square w-full" style={{ maxWidth: SIZE }}>
-          <div className="absolute left-1/2 top-0 z-10" style={{ transform: "translate(-50%, -6px)", width: 0, height: 0, borderLeft: "12px solid transparent", borderRight: "12px solid transparent", borderTop: "22px solid var(--text)" }} />
-          <canvas
-            ref={canvasRef}
-            width={SIZE}
-            height={SIZE}
-            className="h-full w-full"
-            role="img"
-            aria-label={`Колесо сценариев: ${n} ${n === 1 ? "сегмент" : n < 5 ? "сегмента" : "сегментов"}. Результат прочитают под колесом.`}
-            data-testid="wheel"
-          />
+    <div className={styles.panel}>
+      <div className={styles.instrument} aria-hidden="true">
+        <div className={styles.dial}>
+          <canvas ref={canvas} width={SIZE} height={SIZE} className={styles.disc} data-testid="wheel" />
+          <span className={styles.hub}>
+            <strong>{n}</strong>
+            <span>{noun}</span>
+          </span>
         </div>
-        {/* the canvas says nothing to a screen reader: the pick is announced here */}
-        <p className="sr-only" role="status">
-          {chosen ? `Колесо выбрало: ${chosen.title}` : ""}
-        </p>
-        <button className="btn btn-primary px-6" onClick={spin} disabled={spinning} data-testid="spin">
+      </div>
+      <div className={styles.controls}>
+        <h2 className={styles.heading}>Колесо неудач</h2>
+        <p className={styles.note}>В розыгрыше участвуют сценарии по текущим фильтрам. Когда колесо остановится, можно открыть бриф.</p>
+        <span className="sr-only">В розыгрыше {n} {noun}.</span>
+        <button type="button" className={`btn btn-primary ${styles.spin}`} onClick={spin} aria-disabled={spinning} data-testid="spin">
           {spinning ? "Крутится…" : chosen ? "Крутить ещё раз" : "Крутить колесо"}
         </button>
-        <p className="text-xs" style={{ color: "var(--muted)" }}>
-          В барабане {n} {n === 1 ? "сценарий" : n < 5 ? "сценария" : "сценариев"}
+        <p className="sr-only" role="status" aria-atomic="true">
+          {chosen ? `Колесо выбрало «${chosen.title}».` : spinning ? "Колесо крутится." : ""}
         </p>
-      </div>
-      <div className="flex items-center">
-        {chosen ? (
-          <div className="w-full" data-testid="wheel-result">
-            <h2 className="mb-3 text-sm" style={{ color: "var(--muted)" }}>
-              Колесо выбрало:
-            </h2>
+        {chosen && (
+          <div className={styles.result} data-testid="wheel-result">
             {render(chosen)}
-          </div>
-        ) : (
-          <div className="panel w-full p-6 text-sm" style={{ color: "var(--muted)" }}>
-            {spinning ? "Судьба решает…" : "Нажми «Крутить колесо». Сценарий выбирается случайно из отфильтрованного набора."}
           </div>
         )}
       </div>

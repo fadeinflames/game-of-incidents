@@ -36,6 +36,7 @@ COMPOSE_OVERLAY="docker-compose.yml:deploy/docker-compose.prod.yml"
 
 # ---- arguments (filled by parse_args) -------------------------------------------------------------------------------
 DOMAIN=""; REGISTRATION=""; ADMIN_USER=""; ADMIN_EMAIL=""; CONTACT_URL=""; DUMP=""; SMOKE="linux"; HOSTWATCH=0; DRY_RUN=0
+SCENARIOS_DIR=""; INACTIVE_DAYS=""
 TRUSTED_PROXY=""   # --trusted-proxy CIDR: a TCP proxy in front that sends PROXY protocol (WOM_TRUSTED_PROXY)
 ASSUME_YES=0   # --yes: confirms a change of the domain of an already configured platform
 
@@ -64,6 +65,8 @@ usage() {
 
   --domain D            публичное имя сайта, например game.example.com (обязателен)
   --registration MODE   open (по умолчанию) или closed: открыта ли регистрация
+  --scenarios-dir DIR   каталог сценариев внутри репозитория (по умолчанию scenarios)
+  --inactive-account-days N  отключать неактивные учётки через N дней; 0 = никогда
   --admin-user NAME     имя администратора (по умолчанию admin)
   --admin-email EMAIL   почта администратора (по умолчанию admin@ДОМЕН)
   --contact-url URL     ссылка «Написать нам»: https://t.me/<чат> или mailto:<адрес>
@@ -98,12 +101,14 @@ parse_args() {
       --hostwatch) HOSTWATCH=1; shift; continue ;;
       --dry-run) DRY_RUN=1; shift; continue ;;
       --yes) ASSUME_YES=1; shift; continue ;;
-      --domain|--registration|--admin-user|--admin-email|--contact-url|--trusted-proxy|--dump|--smoke)
+      --domain|--registration|--scenarios-dir|--inactive-account-days|--admin-user|--admin-email|--contact-url|--trusted-proxy|--dump|--smoke)
         if [ $# -lt 2 ]; then echo "app-setup: у параметра $1 нет значения (справка: --help)" >&2; return 2; fi
         case "$1" in
           --trusted-proxy) TRUSTED_PROXY=$2 ;;
           --domain) DOMAIN=$2 ;;
           --registration) REGISTRATION=$2 ;;
+          --scenarios-dir) SCENARIOS_DIR=$2 ;;
+          --inactive-account-days) INACTIVE_DAYS=$2 ;;
           --admin-user) ADMIN_USER=$2 ;;
           --admin-email) ADMIN_EMAIL=$2 ;;
           --contact-url) CONTACT_URL=$2 ;;
@@ -151,6 +156,16 @@ validate_args() {
     valid_site "$DOMAIN" || complain "--domain '$DOMAIN' не похож на имя сайта (нужно имя вида game.example.com или IPv4-адрес, без https:// и без порта)"
   fi
   case "$REGISTRATION" in ""|open|closed) ;; *) complain "--registration: open или closed, а не '$REGISTRATION'" ;; esac
+  if [ -n "$SCENARIOS_DIR" ]; then
+    SCENARIOS_DIR=${SCENARIOS_DIR%/}
+    case "$SCENARIOS_DIR" in
+      ""|/*|*\\*|*:*|*[!A-Za-z0-9._/-]*|..|../*|*/..|*/../*|*//*) complain "--scenarios-dir: относительный путь внутри репозитория без '..' и спецсимволов" ;;
+    esac
+  fi
+  case "$INACTIVE_DAYS" in "") ;; *[!0-9]*) complain "--inactive-account-days: целое число дней, 0 отключает автоотключение" ;; esac
+  if [ -n "$SCENARIOS_DIR" ] && [ "$SCENARIOS_DIR" != scenarios ] && [ "$SMOKE" != none ]; then
+    complain "с --scenarios-dir используй --smoke none: встроенный smoke проверяет общие сценарии scenarios/, а не клиентский каталог"
+  fi
   if [ -n "$TRUSTED_PROXY" ] && ! [[ $TRUSTED_PROXY =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]]; then
     complain "--trusted-proxy '$TRUSTED_PROXY': нужен IPv4 с маской, например 10.10.10.2/32"
   fi
@@ -400,6 +415,8 @@ ADMIN_EMAIL=$admin_email
 DB_HOST_PORT=$db_port
 EOF
       [ -z "$TRUSTED_PROXY" ] || printf 'WOM_TRUSTED_PROXY=%s\n' "$TRUSTED_PROXY"
+      [ -z "$SCENARIOS_DIR" ] || printf 'WOM_SCENARIOS_DIR=%s\n' "$SCENARIOS_DIR"
+      [ -z "$INACTIVE_DAYS" ] || printf 'INACTIVE_ACCOUNT_DAYS=%s\n' "$INACTIVE_DAYS"
       capacity_profile
       [ -z "$pgdata_line" ] || printf '%s\n' "$pgdata_line"
       cat <<EOF
@@ -452,6 +469,8 @@ update_env() {
   fi
   if [ -n "$CONTACT_URL" ]; then update_managed CONTACT_URL "$CONTACT_URL"; fi
   if [ -n "$TRUSTED_PROXY" ]; then update_managed WOM_TRUSTED_PROXY "$TRUSTED_PROXY"; fi
+  if [ -n "$SCENARIOS_DIR" ]; then update_managed WOM_SCENARIOS_DIR "$SCENARIOS_DIR"; fi
+  if [ -n "$INACTIVE_DAYS" ]; then update_managed INACTIVE_ACCOUNT_DAYS "$INACTIVE_DAYS"; fi
   if [ -n "$ADMIN_USER" ]; then update_managed ADMIN_USERNAME "$ADMIN_USER"; fi
   if [ -n "$ADMIN_EMAIL" ]; then update_managed ADMIN_EMAIL "$ADMIN_EMAIL"; fi
   env_has DOCKER_SOCKET_PATH || update_managed DOCKER_SOCKET_PATH "${XDG_RUNTIME_DIR}/docker.sock"

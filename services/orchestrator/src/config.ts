@@ -22,6 +22,7 @@ export const config = {
   dockerSocket: process.env.DOCKER_SOCKET ?? (process.env.DOCKER_HOST ?? "unix:///var/run/docker.sock").replace(/^unix:\/\//, ""),
   maxSessionsPerUser: num("MAX_SESSIONS_PER_USER", 1),
   maxSessionsGlobal: num("MAX_SESSIONS_GLOBAL", 10),
+  maxObservabilitySessions: num("MAX_OBSERVABILITY_SESSIONS", 0),
   /** active sessions requested from one client address, across accounts (0 = no limit) */
   maxSessionsPerIp: num("MAX_SESSIONS_PER_IP", 3),
   /** kubernetes sessions are ~10x heavier (ADR-0008): separate cap */

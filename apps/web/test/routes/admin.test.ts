@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 const auth = vi.hoisted(() => ({ getCurrentUser: vi.fn(), requireUser: vi.fn() }));
 const orch = vi.hoisted(() => ({ orchestrator: vi.fn() }));
 const db = vi.hoisted(() => ({
   prisma: {
+    $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     user: { findUnique: vi.fn(), update: vi.fn() },
     session: { deleteMany: vi.fn() },
     trainingSession: { findMany: vi.fn() },
@@ -145,7 +146,7 @@ describe("POST /api/admin/sessions/kill-all", () => {
 });
 
 describe("admin action trail on stdout", () => {
-  const lines = (spy: ReturnType<typeof vi.spyOn>) =>
+  const lines = (spy: MockInstance<typeof console.log>) =>
     spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("admin_action")).map((l) => JSON.parse(l) as Record<string, string>);
   const bob = { id: "u2", username: "bob", role: "user", disabledAt: null };
 

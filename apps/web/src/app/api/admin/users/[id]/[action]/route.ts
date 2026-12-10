@@ -30,8 +30,10 @@ export async function POST(req: Request, ctx: Ctx) {
   switch (action) {
     case "disable": {
       if (self) return badRequest("Нельзя отключить самого себя");
-      await prisma.user.update({ where: { id }, data: { disabledAt: new Date() } });
-      await prisma.session.deleteMany({ where: { userId: id } }); // browser sessions end immediately
+      await prisma.$transaction([
+        prisma.user.update({ where: { id }, data: { disabledAt: new Date() } }),
+        prisma.session.deleteMany({ where: { userId: id } }),
+      ]);
       audit("disable");
       // the account is already off, so no new stand can start; stop the running ones instead of leaving them for up to 4 hours.
       // A failure here must not undo or block the disabling: it is reported in the answer instead.
@@ -70,8 +72,10 @@ export async function POST(req: Request, ctx: Ctx) {
     case "reset-password": {
       const password = oneTimePassword();
       const passwordHash = await bcrypt.hash(password, 10);
-      await prisma.user.update({ where: { id }, data: { passwordHash } });
-      await prisma.session.deleteMany({ where: { userId: id } });
+      await prisma.$transaction([
+        prisma.user.update({ where: { id }, data: { passwordHash } }),
+        prisma.session.deleteMany({ where: { userId: id } }),
+      ]);
       audit("reset-password");
       return NextResponse.json({ ok: true, password });
     }
