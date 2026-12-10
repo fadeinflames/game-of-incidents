@@ -14,9 +14,9 @@
   },
   "dependencies": {
     "@wom/db": "*",
-    "ws": "^8.18.0",
+    "ws": "^8.23.1",
     "@wom/runtime": "*",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "@wom/scenario": "*"
   },
   "devDependencies": {
