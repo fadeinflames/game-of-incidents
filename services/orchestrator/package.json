@@ -14,15 +14,15 @@
   },
   "dependencies": {
     "@wom/db": "*",
-    "ws": "^8.18.0",
+    "ws": "^8.23.3",
     "@wom/runtime": "*",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "@wom/scenario": "*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0",
     "vitest": "^4.1.12"
   }
