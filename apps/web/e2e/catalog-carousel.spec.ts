@@ -31,6 +31,8 @@ test.describe("desktop catalogue carousels", () => {
     const position = page.getByTestId("carousel-position-JUNIOR");
     await expect(prev).toBeDisabled();
     await expect(next).toBeEnabled();
+    // The practice and recent-session sections can put the carousel below the fold.
+    await row.scrollIntoViewIfNeeded();
     const initial = await position.innerText();
     await next.click();
     await expect.poll(() => offset(row)).toBeGreaterThan(0);
@@ -63,6 +65,8 @@ test.describe("desktop catalogue carousels", () => {
     await expect(next).toBeEnabled();
     await page.keyboard.press("Home");
     await expect(prev).toBeDisabled();
+    await page.keyboard.press("Tab");
+    await expect(row.getByRole("button", { name: /избранное:/ }).first()).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(row.getByRole("link").first()).toBeFocused();
     await page.keyboard.press("Enter");

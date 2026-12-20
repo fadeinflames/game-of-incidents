@@ -483,9 +483,15 @@ test.describe("player", () => {
     expect(height).toBeLessThanOrEqual(phone.height);
     await page.setViewportSize({ ...phone, width: 414 });
     await page.setViewportSize(phone);
+    await expect.poll(terminalHeight).toBe(height);
+    // The focused terminal covers the page controls on narrow screens.
+    const workspace = page.locator("[data-terminal-workspace]");
+    await workspace.locator("details > summary").filter({ hasText: /^Ещё$/ }).click();
+    await workspace.getByRole("button", { name: "К заданию и подсказкам" }).click();
+    const embeddedHeight = await terminalHeight();
     await page.getByRole("link", { name: "Бриф ↓" }).click();
     await expect(page.locator("#brief summary").first()).toBeInViewport();
-    expect(await terminalHeight()).toBe(height);
+    expect(await terminalHeight()).toBe(embeddedHeight);
     await expect(page.getByTestId("stop")).toHaveText("Сдаться и открыть разбор");
     page.once("dialog", (d) => d.accept());
     await page.getByTestId("stop").click();
