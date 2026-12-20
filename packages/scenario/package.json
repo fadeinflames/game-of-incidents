@@ -21,11 +21,11 @@
     "@wom/runtime": "*",
     "yaml": "^2.6.0",
     "zod": "^4.3.6",
-    "fflate": "^0.8.2"
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0",
     "vitest": "^4.1.12"
   }
