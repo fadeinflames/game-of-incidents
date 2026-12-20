@@ -1,0 +1,14 @@
+# Optional production overlay for moderated Dockerfiles. Supply a socket forwarded from a dedicated BuildKit worker.
+services:
+  orchestrator:
+    environment:
+      SUBMISSION_BUILDER: isolated
+      WOM_BUILD_PROXY: ${WOM_BUILD_PROXY:-}
+      WOM_BUILDKIT_ON_DEMAND: ${WOM_BUILDKIT_ON_DEMAND:-0}
+    volumes:
+      - type: bind
+        source: ${WOM_BUILDKIT_SOCKET:?set WOM_BUILDKIT_SOCKET to a separate BuildKit socket}
+        target: /run/wom-builder/buildkitd.sock
+        read_only: true
+        bind:
+          create_host_path: false

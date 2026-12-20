@@ -12,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <>
       <a className="skip-link" href="#main-content">К содержанию</a>
       <AppNav username={user.username} role={user.role} />
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-6 has-[.session-workspace]:max-w-none">{children}</main>
+      <main id="main-content" data-account={user.id} data-role={user.role} tabIndex={-1} className="mx-auto max-w-6xl px-4 py-6 has-[.session-workspace]:max-w-none">{children}</main>
       <div className="mx-auto max-w-6xl px-4 pb-10">
         <SiteFooter signedIn />
       </div>

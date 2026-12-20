@@ -3,6 +3,7 @@ import {
   closeReason,
   DOUBLE_ESC_MS,
   isDoubleEscape,
+  isCurrentAttempt,
   MAX_RECONNECTS,
   nextAttempt,
   pingUnanswered,
@@ -10,8 +11,17 @@ import {
   shouldReconnect,
   STABLE_AFTER_MS,
   statusText,
+  sessionCanResume,
   tokenRefusalIsFinal,
 } from "@/lib/terminal-link";
+
+describe("stale terminal responses", () => {
+  it("accepts only the response for the active attempt number", () => {
+    expect(isCurrentAttempt(7, 7)).toBe(true);
+    expect(isCurrentAttempt(6, 7)).toBe(false);
+    expect(isCurrentAttempt(7, 8)).toBe(false);
+  });
+});
 
 describe("shouldReconnect", () => {
   it("retries the closes a deploy, a network drop or a restart produce", () => {
@@ -106,5 +116,18 @@ describe("texts", () => {
   it("a refused token is final for a session that is gone, not for a busy platform", () => {
     for (const s of [401, 403, 404, 409]) expect(tokenRefusalIsFinal(s), String(s)).toBe(true);
     for (const s of [429, 500, 502, 503]) expect(tokenRefusalIsFinal(s), String(s)).toBe(false);
+  });
+});
+
+describe("sessionCanResume", () => {
+  it("allows reconnecting to the current running or checking attempt", () => {
+    expect(sessionCanResume("RUNNING")).toBe(true);
+    expect(sessionCanResume("CHECKING")).toBe(true);
+  });
+
+  it("blocks reconnect after the server reports a terminal session state", () => {
+    for (const status of ["COMPLETED", "FAILED", "EXPIRED", "STOPPED", undefined, null]) {
+      expect(sessionCanResume(status), String(status)).toBe(false);
+    }
   });
 });

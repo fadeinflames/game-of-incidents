@@ -9,6 +9,8 @@ import { DIFFICULTY, fmtSeconds, SESSION_STATUS } from "@/lib/labels";
 import { DIFFICULTY_TONE, KIND_TONE, tone } from "@/lib/tones";
 import type { GraderResult, PlayerSession } from "@/lib/orchestrator";
 import { startPoller } from "@/lib/poller";
+import { observeSession, summarizeChanges, type Observed } from "@/lib/session-result-comparison";
+import { isFreshSessionResponse } from "@/lib/session-response";
 import { postJson, POST_TIMEOUT_MS } from "@/lib/post-json";
 import { Badge, SESSION_TONE } from "./badge";
 import { Markdown } from "./markdown";
@@ -36,6 +38,8 @@ type Props = {
     /** teaching stages (guide.md), revealed one by one, free of charge */
     guide: { title: string; md: string }[];
     startup: { kind: "container" | "kubernetes"; expectedSec: number; note: string | null };
+    /** The attempt predates snapshots of scenario materials. */
+    legacyMaterials?: boolean;
   };
   /** text of the hints this session already opened, so they survive a reload (also after the session is over) */
   openedHints: Record<number, string>;
@@ -338,8 +342,9 @@ function HintsPanel({
 export function SessionView({ initial, scenario, openedHints, debrief, sources, serverNow, wsBase, contactUrl, observabilityEnabled = false, timeline = [] }: Props) {
   const router = useRouter();
   const [wideTerminal, setWideTerminal] = useState(false);
-  const [session, setSession] = useState<PlayerSession>(initial);
-  const [result, setResult] = useState<GraderResult | null>(initial.result);
+  const [{ session, delta }, setObserved] = useState<Observed>({ session: initial, delta: null });
+  const result = session.result;
+  const [expanded, setExpanded] = useState(false);
   const resultRef = useRef<HTMLDetailsElement>(null);
   const returnToResultPending = useRef(false);
   // Only checks requested here should move focus, never a poll or a page load.
@@ -384,8 +389,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
   // every response goes through here: a late one must not bring an ended session back to life
   // (the terminal would reconnect to a stand that is already deleted)
   const applySession = useCallback((s: PlayerSession) => {
-    setSession((prev) => (OVER.has(prev.status) && !OVER.has(s.status) ? prev : s));
-    if (s.result) setResult(s.result);
+    setObserved(prev => observeSession(prev, s));
   }, []);
 
   // Answers can overtake each other (a poll that was slow, a check that was quick): each request takes a number when it
@@ -404,7 +408,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
         return;
       }
       const s = (await r.json()) as PlayerSession;
-      if (seq < shown.current) return;
+      if (!isFreshSessionResponse(seq, shown.current, session.id, s.id)) return;
       shown.current = seq;
       applySession(s);
       setOffline(false);
@@ -425,10 +429,13 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
     const onVisible = () => {
       if (!document.hidden) poller.poke();
     };
+    const onPageShow = () => poller.poke();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       poller.stop();
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [session.status, refresh]);
 
@@ -445,7 +452,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
 
   // A slow check must not interrupt someone who has already resumed typing in the terminal.
   useEffect(() => {
-    if (resultTick === 0 || (document.activeElement !== document.body && document.activeElement !== checkRef.current)) return;
+    if (window.matchMedia("(max-width: 1023px)").matches || resultTick === 0 || (document.activeElement !== document.body && document.activeElement !== checkRef.current)) return;
     const summary = resultRef.current?.querySelector("summary");
     if (!summary) return;
     focusResultSummary(summary, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -481,10 +488,10 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
     try {
       const data = (await post("check")) as { session: PlayerSession; result: GraderResult };
       newest();
-      applySession(data.session);
-      setResult(data.result);
+      applySession({ ...data.session, result: data.result });
       setResultTick((t) => t + 1);
     } catch (e) {
+      await refresh();
       setError((e as Error).message);
     } finally {
       setBusy(null);
@@ -546,16 +553,25 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
   }, []);
 
   function returnToResult() {
+    if (!wideTerminal) {
+      const summary = resultRef.current?.querySelector("summary");
+      if (summary) focusResultSummary(summary, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      return;
+    }
     returnToResultPending.current = true;
     setWideTerminal(false);
   }
 
   // Live results scroll with the brief, so even a long list cannot resize the terminal.
   // Keep the native disclosure state between attempts and open the final result above the debrief.
+  const changes = summarizeChanges(delta);
+  const rows = result?.status === "ok" ? [...result.criteria].sort((a, b) =>
+    Number(changes.regressed.has(b.id)) - Number(changes.regressed.has(a.id))) : [];
   const resultPanel = result && (
     <details
       ref={resultRef}
-      open={over}
+      open={over || expanded}
+      onToggle={event => setExpanded(event.currentTarget.open)}
       className={`panel spoiler group shrink-0 px-3 py-2 text-sm [overflow-wrap:anywhere] ${running ? "max-lg:order-2" : ""}`}
       style={{
         borderColor: `color-mix(in srgb, ${resultTone} 55%, var(--border))`,
@@ -563,13 +579,14 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
       }}
       data-testid="check-result"
     >
-      <summary className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
+      <summary className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold max-sm:text-xs max-sm:before:hidden">
         <span className={running ? "sr-only" : undefined}>Результат проверки:</span>
         {result.status === "error" ? (
           <span style={{ color: "var(--bad)" }}>проверка не удалась</span>
         ) : (
           <span style={{ color: result.passed ? "var(--ok)" : "var(--bad)" }}>
-            {result.passed ? "Решено" : "Не решено"} · {result.criteria.filter((c) => c.ok).length} из {result.criteria.length}
+            <span className={running && changes.text ? "max-sm:sr-only" : undefined}>{result.passed ? "Решено" : "Не решено"} · </span>{result.criteria.filter((c) => c.ok).length} из {result.criteria.length}
+            {changes.text && <span className="text-fg"> · {changes.text}</span>}
           </span>
         )}
         {session.score != null && (
@@ -587,13 +604,15 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
           <p style={{ color: "var(--bad)" }}>Проверка не удалась: {result.error}. Попробуй ещё раз.</p>
         ) : (
           <ul className="flex flex-col gap-1">
-            {result.criteria.map((c) => (
-              <li key={c.id} className="flex gap-2 rounded-md px-2 py-1" style={{ background: `color-mix(in srgb, ${c.ok ? "var(--ok)" : "var(--bad)"} 9%, transparent)` }}>
+            {rows.map((c, index) => (
+              <li key={c.id + ":" + index} className="flex gap-2 rounded-md px-2 py-1" style={{ background: `color-mix(in srgb, ${c.ok ? "var(--ok)" : "var(--bad)"} 9%, transparent)` }}>
                 <span style={{ color: c.ok ? "var(--ok)" : "var(--bad)" }}>
                   <span aria-hidden="true">{c.ok ? "✔" : "✘"}</span>
                   <span className="sr-only">{c.ok ? "выполнено: " : "не выполнено: "}</span>
                 </span>
-                <span>{c.message}</span>
+                <span>{delta && <strong style={{ color: c.ok ? "var(--ok)" : "var(--bad)" }}>
+                  {changes.regressed.has(c.id) ? "Снова не проходит" : changes.fixed.has(c.id) ? "Исправлено" :
+                    c.ok ? "Выполняется" : "Не выполнено"} · </strong>}{c.message}</span>
               </li>
             ))}
           </ul>
@@ -631,13 +650,27 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
           </div>
           {offline && !over && (
             <p className="mb-2 text-xs" style={{ color: "var(--accent)" }} role="status" data-testid="offline">
-              Нет связи с платформой: показываю последнее, что знаю. Пробую снова.
+              Нет связи с платформой. Таймер на сервере продолжает идти. Пробую снова.
             </p>
           )}
           <Timers session={session} durationMin={scenario.durationMin} over={over} serverNow={serverNow} />
           {session.startupMs != null && (
             <p className="mt-2 text-xs" style={{ color: "var(--muted)" }}>
               окружение поднялось за {fmtSeconds(session.startupMs)}
+            </p>
+          )}
+          {running && session.telemetry?.warning && (
+            <p className="mt-2 text-sm" style={{ color: "var(--accent)" }} role="status" data-testid="telemetry-warning">
+              {session.telemetry.historyLost ? "После восстановления часть истории метрик могла потеряться." : "Телеметрия обновляется с задержкой."}
+              {session.telemetry.metricsAgeSec != null && ` Метрики: ${session.telemetry.metricsAgeSec} с назад.`}
+              {session.telemetry.logsAgeSec != null && ` Логи: ${session.telemetry.logsAgeSec} с назад.`}
+              {session.telemetry.metricsAgeSec == null && session.telemetry.logsAgeSec == null && " Ещё нет подтверждённого успешного опроса."}
+              {session.telemetry.metricsError === "probe" && " Не удалось получить свежие метрики и логи из окружения."}
+              {session.telemetry.metricsError === "metrics_write" && " Не удалось записать метрики."}
+              {session.telemetry.logsError === "logs_write" && " Не удалось записать логи."}
+              {session.telemetry.metricsError === "delivery" && " Не удалось доставить телеметрию."}
+              {session.telemetry.metricsError === "counter_checkpoint" && " Не удалось восстановить историю счётчиков; повторяю попытку."}
+              {session.telemetry.metricsError === "component_recovery" && " Не удалось восстановить компоненты телеметрии; повторяю попытку."}
             </p>
           )}
           {session.status === "FAILED" && (
@@ -696,7 +729,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
 
       </aside>
 
-      <section id="session-terminal" className="flex min-h-[520px] min-w-0 flex-col gap-3 max-lg:order-2 lg:min-h-0">
+      <section id="session-terminal" className="flex min-w-0 flex-col gap-3 max-lg:order-2 lg:min-h-0">
         {/* on a phone the buttons stay on screen while the terminal scrolls */}
         {/* it sticks under the app header, not behind it (--nav-h is its measured height) */}
         <div data-sticky-actions className="flex flex-wrap items-center gap-2 max-lg:sticky max-lg:top-[var(--nav-h)] max-lg:z-10 max-lg:bg-[var(--bg)] max-lg:py-2">
@@ -704,6 +737,11 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             <button ref={checkRef} className="btn btn-primary" onClick={check} disabled={session.status !== "RUNNING" || busy !== null} data-testid="check">
               {busy === "check" || session.status === "CHECKING" ? "Проверяем…" : "✓ Проверить"}
             </button>
+          )}
+          {running && (
+            <button type="button" className="btn lg:hidden" onClick={() =>
+              document.querySelector<HTMLTextAreaElement>('[role="tabpanel"]:not([inert]) .xterm-helper-textarea')?.focus()
+            }>К терминалу</button>
           )}
           {running && (
             <button type="button" className="btn hidden px-3 py-1.5 text-xs lg:inline-flex"
@@ -727,7 +765,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             </>
           )}
           {!over && (
-            <button className="btn" onClick={stop} disabled={busy !== null} data-testid="stop" title="Стенд удалится, откроется разбор с эталонным решением">
+            <button className="btn ml-auto max-lg:order-last" onClick={stop} disabled={busy !== null} data-testid="stop" title="Стенд удалится, откроется разбор с эталонным решением">
               {provisioning ? "Остановить" : "Сдаться и открыть разбор"}
             </button>
           )}
@@ -767,7 +805,7 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
           )}
         </div>
         {(running || contactUrl) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
+          <div className="hidden flex-wrap items-center gap-x-4 gap-y-1 text-xs lg:flex" style={{ color: "var(--muted)" }}>
             {running && <span>Проверять можно сколько угодно раз без штрафа. Успешная проверка завершает сессию и удаляет стенд. «Сдаться» открывает разбор сразу.</span>}
             {contactUrl && (
               <span className="ml-auto">
@@ -786,11 +824,22 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
         {/* a live region that exists before the result does: the new result is read out, the panel itself is not.
             The attempt number makes a repeated "не решено" a new text, so it is spoken again; the unmet criteria are named */}
         <p className="sr-only" role="status" data-testid="check-announce">
-          {checkAnnouncement(result, session.checkAttempts)}
+          {checkAnnouncement(result, session.checkAttempts)} {changes.text}
         </p>
         {!running && resultPanel}
         {running ? (
-          <TerminalTabs key={session.id} sessionId={session.id} wsBase={wsBase} onExit={focusCheck} />
+          <TerminalTabs key={session.id} sessionId={session.id} wsBase={wsBase} onExit={focusCheck} mobileActions={<>
+            <strong className="min-w-0 flex-1 truncate">{offline ? "Нет связи · таймер идёт" : scenario.title}</strong>
+            <RemainingTime expiresAt={session.expiresAt} serverNow={serverNow} />
+            <button type="button" className="btn btn-primary px-2 py-1 text-xs"
+              onPointerDown={(event) => event.preventDefault()} onClick={check}
+              disabled={session.status !== "RUNNING" || busy !== null}>
+              {busy === "check" || session.status === "CHECKING" ? "Проверяем…" : "Проверить"}
+            </button>
+            {result && <button className="btn px-2 py-1 text-xs" onClick={returnToResult}>
+              {result.status === "error" ? "Ошибка" : `${result.criteria.filter(c => c.ok).length}/${result.criteria.length}`}
+            </button>}
+          </>} />
         ) : provisioning ? (
           <StartupProgress
             phase={session.startupPhase}
@@ -805,6 +854,11 @@ export function SessionView({ initial, scenario, openedHints, debrief, sources, 
             // the session is over: the debrief takes the terminal's place
             <section ref={setEndPanel} tabIndex={-1} aria-label="Разбор" className="panel min-h-0 flex-1 overflow-y-auto p-4 text-sm">
               <CollapsibleDoc doc={debrief} testId="debrief" />
+              {over && scenario.legacyMaterials && (
+                <p className="mt-4 rounded-lg border p-3 text-sm" style={{ borderColor: "var(--accent)", color: "var(--accent)" }} role="note" data-testid="legacy-materials-warning">
+                  Для этой попытки не сохранилась версия задания. Показаны текущие материалы, они могли измениться.
+                </p>
+              )}
               {over && <SessionTimeline events={timeline} />}
               {sources.length > 0 && (
                 <div className="mt-4 border-t border-[var(--border)] pt-3 text-xs" style={{ color: "var(--muted)" }} data-testid="sources">

@@ -36,10 +36,20 @@ test.describe("desktop catalogue carousels", () => {
     await expect.poll(() => offset(row)).toBeGreaterThan(0);
     await expect(position).not.toHaveText(initial);
     const count = await row.getByRole("listitem").count();
-    for (let i = 0; i < count && await next.isEnabled(); i++) await next.click();
+    let shown = await position.innerText();
+    for (let i = 0; i < count && await next.isEnabled(); i++) {
+      await next.click();
+      await expect(position).not.toHaveText(shown);
+      shown = await position.innerText();
+    }
     await expect(next).toBeDisabled();
     await expect(row.getByRole("listitem").last()).toBeInViewport({ ratio: 0.9 });
-    for (let i = 0; i < count && await prev.isEnabled(); i++) await prev.click();
+    shown = await position.innerText();
+    for (let i = 0; i < count && await prev.isEnabled(); i++) {
+      await prev.click();
+      await expect(position).not.toHaveText(shown);
+      shown = await position.innerText();
+    }
     await expect(prev).toBeDisabled();
     await expect(position).toHaveText(initial);
 
@@ -60,15 +70,22 @@ test.describe("desktop catalogue carousels", () => {
   });
 
   test("a single match has no paging buttons and remains selectable in random mode", async ({ page }) => {
+    await page.getByTestId("catalog-filters-toggle").click();
     await page.getByTestId("filter-regular").click();
     await page.getByRole("searchbox").fill("nginx-502-upstream");
-    const section = page.getByTestId("level-JUNIOR");
+    const section = page.getByTestId("level-SEARCH");
     await expect(section.getByRole("listitem")).toHaveCount(1);
-    await expect(section.getByTestId("carousel-prev-JUNIOR")).toHaveCount(0);
-    await expect(section.getByTestId("carousel-next-JUNIOR")).toHaveCount(0);
+    await expect(section.getByTestId("carousel-prev-SEARCH")).toHaveCount(0);
+    await expect(section.getByTestId("carousel-next-SEARCH")).toHaveCount(0);
+    const details = section.getByTestId("scenario-details");
+    await expect(details).toHaveAttribute("href", /returnTo=/);
+    await details.click();
+    await expect(page.getByTestId("back-to-results")).toHaveAttribute("href", /q=nginx-502-upstream/);
+    await page.getByTestId("back-to-results").click();
+    await expect(page).toHaveURL(/q=nginx-502-upstream/);
     await page.getByRole("button", { name: /случай/i }).click();
     await page.getByTestId("spin").click();
-    await expect(page.getByTestId("wheel-result").getByRole("link").first()).toHaveAttribute("href", "/scenarios/nginx-502-upstream");
+    await expect(page.getByTestId("wheel-result").getByRole("link").first()).toHaveAttribute("href", /\/scenarios\/nginx-502-upstream\?returnTo=/);
   });
 });
 

@@ -24,6 +24,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:ci@127.0.0.1:5432/wom_test
       WOM_TEST_REQUIRE_DB: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      WOM_DOMAIN: smoke.example.test
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -39,6 +41,20 @@ jobs:
         run: npm test
       - name: Scenario lint
         run: make lint
+      - name: Production web build
+        run: npm -w @wom/web run build
+      - name: Verify the production web Docker build context
+        run: docker build --build-arg WOM_DOMAIN="$WOM_DOMAIN" -f apps/web/Dockerfile .
+      - name: Browser smoke with PostgreSQL and a local fake runtime
+        env:
+          WOM_CHAOS_RUNNER_IMAGE: wom-obs-chaos-runner:2.8.9
+          WOM_CHAOS_MESH_SLUGS: zone-isolation
+        run: |
+          npm -w @wom/db run seed
+          npx --no-install playwright install --with-deps chromium
+          npm -w @wom/web run e2e:smoke
+      - name: Verify the test database restore and HTTPS gateway
+        run: bash scripts/ci/check-linux.sh "${{ job.services.postgres.id }}"
       - name: Shell syntax and script tests
         run: |
           while IFS= read -r -d '' f; do bash -n "$f" || exit 1; done < <(git ls-files -z '*.sh')

@@ -36,9 +36,6 @@ environment:
   ttlMin: 45
   resources: { cpus: 1, memoryMb: 512, pids: 256 }
   network: { egress: none }
-  services:
-    - { name: nginx, port: 80, kind: http }
-    - { name: app, port: 8081, kind: http }
   shell: { user: oncall, cwd: /home/oncall, shell: /bin/bash, sudo: true }
   hostname: web-01
   writable: ["/etc", "/var", "/home", "/root", "/opt/app"]

@@ -1,0 +1,23 @@
+http_port ${WORKER_IP}:3128
+visible_hostname wom-mirror
+acl localclient src ${WORKER_IP}/32
+acl mirrors dstdomain deb.debian.org security.debian.org dl-cdn.alpinelinux.org pypi.org files.pythonhosted.org registry.npmjs.org
+acl registry dstdomain registry-1.docker.io auth.docker.io production.cloudflare.docker.com production.cloudfront.docker.com docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
+acl safe port 80 443
+acl tls port 443
+acl tunnel method CONNECT
+acl readonly method CONNECT GET HEAD
+acl internal dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 ::1 fc00::/7 fe80::/10
+http_access deny !localclient
+http_access deny !safe
+http_access deny !readonly
+http_access deny tunnel !tls
+http_access allow mirrors !internal
+http_access allow registry tls !internal
+http_access deny all
+cache deny all
+strip_query_terms on
+logformat wom %ts %>a %rm %>rd %>Hs
+access_log stdio:/var/log/squid/access.log wom
+forwarded_for delete
+shutdown_lifetime 2 seconds

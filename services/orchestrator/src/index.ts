@@ -137,6 +137,7 @@ async function main() {
       pingDocker: () => docker.ping(),
       lastReconcileAt: () => reconciler.lastRunAt,
       kubernetesState: () => runtime.kubernetesState(),
+      telemetryState: () => observations?.health() ?? { activeSessions: 0, staleMetrics: 0, staleLogs: 0, failures: 0, historyLost: 0, degradedSessions: 0 },
       thresholds: {
         reconcilerStaleSec: (config.reconcileIntervalMs * config.healthReconcilerStaleIntervals) / 1000,
         failedPerHour: config.failedAlertPerHour,

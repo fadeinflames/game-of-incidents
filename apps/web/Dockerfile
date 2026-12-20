@@ -31,13 +31,14 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 COPY --from=builder /app/apps/web/.next/standalone ./
 COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=builder /app/apps/web/public ./apps/web/public
 # served by GET /api/author/skill (the authoring prompt external authors download)
 COPY agent-skill/wom-scenario-author/SKILL.md ./agent-skill/wom-scenario-author/SKILL.md
 # Not root (infra-5). The code stays root-owned and read-only for the server. The only places the process writes are
 # os.tmpdir() (/tmp: the submission and review unpacking) and Next's runtime cache under .next/cache, which is made
 # writable here; docker-compose runs the production container with a read-only root and tmpfs on both.
 # Nothing is fetched at run time: no next/font/google, no telemetry, no npm.
-RUN mkdir -p apps/web/.next/cache && chown node:node apps/web/.next/cache
+RUN chmod -R a+rX apps/web/public agent-skill && mkdir -p apps/web/.next/cache && chown node:node apps/web/.next/cache
 USER node
 EXPOSE 3000
 CMD ["node", "apps/web/server.js"]

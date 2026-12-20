@@ -122,6 +122,9 @@ spec:
       containers:
         - name: publish
           image: wom-scenario/blind-monitoring:dev
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 256Mi }
           imagePullPolicy: IfNotPresent
           command: ["sh", "/app/publish-ca.sh"]
 ---

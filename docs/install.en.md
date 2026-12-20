@@ -2,6 +2,12 @@
 
 Русская версия, подробная: [runbook-prod-install.md](runbook-prod-install.md), раздел «Быстрый путь». This page is the English summary of the one-command install.
 
+## Upgrading and building submissions
+
+Back up the database and drain active training and moderation sessions before updating. Apply the `20261212120000_scenario_material` migration before the new services start. Existing attempts retain a link to the current text and show a notice. New attempts retain the original edition.
+
+Production Compose requires a dedicated BuildKit worker to build submitted Dockerfiles. Provide a secured, forwarded Unix socket in `WOM_BUILDKIT_SOCKET` and append `:deploy/compose.builder.yml` to your existing `COMPOSE_FILE`. Limit worker CPU, memory, disk and network access. Keep the platform network, secrets and runtime Docker socket off the worker. Without the worker those moderation builds fail closed. The built-in catalogue remains available.
+
 ## Optional monitoring
 
 The default setup loads 44 scenarios. Four scenarios support a separate Grafana, VictoriaMetrics and Loki stack per session. The fourth, `zone-isolation`, needs Chaos Mesh and is omitted from a fresh default install.

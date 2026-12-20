@@ -73,4 +73,21 @@ describe("public training profiles", () => {
     expect(tx.$executeRaw).toHaveBeenCalledOnce();
     expect(tx.trainingSession.create).not.toHaveBeenCalled();
   });
+
+  it("reports live Grafana occupancy without returning scenario details", async () => {
+    const count = vi.fn(async ({ where }: { where: Record<string, unknown> }) => where.scenario ? 2 : where.provider ? 1 : 3);
+    const db = { trainingSession: { count, findFirst: vi.fn(async () => null) } };
+    const svc = new SessionService(db as never, new FakeRuntimeProvider(), {
+      maxSessionsPerUser: 1, maxSessionsGlobal: 4, maxK8sSessions: 3,
+      observedSlugs: new Set(["blind-monitoring", "silent-pager"]), maxObservabilitySessions: 2,
+      breakTimeoutMs: 1000, graderTimeoutMs: 1000, defaultTtlMin: 45,
+    });
+    await expect(svc.capacity()).resolves.toEqual({
+      all: { active: 3, max: 4, etaMin: null },
+      kubernetes: { active: 1, max: 3, etaMin: null },
+      grafana: { active: 2, max: 2 },
+    });
+    expect(count).toHaveBeenCalledTimes(3);
+    expect(count.mock.calls[2]![0].where).toMatchObject({ scenario: { slug: { in: ["blind-monitoring", "silent-pager"] } } });
+  });
 });

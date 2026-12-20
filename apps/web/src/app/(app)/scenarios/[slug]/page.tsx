@@ -8,8 +8,10 @@ import { ACTIVE_SESSION_STATUSES } from "@/lib/admin";
 import { DIFFICULTY, FINAL_SESSION_STATUSES, SESSION_STATUS } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
 import { getCapacity } from "@/lib/capacity";
+import { safeCatalogReturnTo } from "@/lib/catalog-filters";
 import { isObservabilityScenario } from "@/lib/observability";
 import { ProgressBadge, type Progress } from "@/components/progress-badge";
+import { CapacityRefresh } from "@/components/capacity-refresh";
 import { Markdown } from "@/components/markdown";
 import { StartButton } from "@/components/start-button";
 import { scenarioCover } from "@/components/scenario-cover";
@@ -31,9 +33,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 /** The scenario card opened from the catalogue: what the incident is about and what starting it costs.
  *  The stand is created only when the person presses "Запустить" here, never from the list. */
-export default async function ScenarioPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function ScenarioPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams?: Promise<{ returnTo?: string | string[] }> }) {
   const user = await requireUser();
   const { slug } = await params;
+  const query: { returnTo?: string | string[] } = searchParams ? await searchParams : {};
   const s = await prisma.scenario.findUnique({
     where: { slug },
     select: { id: true, slug: true, title: true, summary: true, briefMd: true, type: true, difficulty: true, durationMin: true, tags: true, isPublished: true, contextJson: true, hintsJson: true, environmentJson: true, sourcesJson: true },
@@ -57,7 +60,7 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
     prisma.scenario.findFirst({ where: { slug: twinSlug, isPublished: true }, select: { slug: true } }),
     prisma.trainingSession.findFirst({
       where: { userId: user.id, status: { in: [...ACTIVE_SESSION_STATUSES] } },
-      select: { id: true, scenario: { select: { title: true } } },
+      select: { id: true, scenario: { select: { title: true } }, material: { select: { title: true } } },
     }),
     getCapacity(),
     prisma.trainingSession.aggregate({ where: { userId: user.id, scenarioId: s.id, status: "FINISHED" }, _count: { _all: true }, _max: { score: true } }),
@@ -69,11 +72,14 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
   ]);
   const progress: Progress | null = solvedBest._count._all > 0 ? { state: "solved", score: solvedBest._max.score } : lastAttempt ? { state: "tried", score: null } : null;
   const full = capacity ? capacity.all.active >= capacity.all.max || (isK8s && capacity.kubernetes.active >= capacity.kubernetes.max) : false;
+  const grafanaFull = Boolean(isObservabilityScenario(s.slug) && capacity?.grafana && capacity.grafana.max !== null && capacity.grafana.active >= capacity.grafana.max);
+  const returnTo = safeCatalogReturnTo(Array.isArray(query.returnTo) ? query.returnTo[0] : query.returnTo);
 
   return (
     <div data-testid="scenario-detail">
       <p className="mb-5 text-sm">
-        <Link href="/scenarios" className="text-muted hover:text-fg">← Все сценарии</Link>
+        {returnTo && <><Link href={returnTo} className="text-muted hover:text-fg" data-testid="back-to-results">← К результатам</Link><span className="px-2 text-muted" aria-hidden="true">·</span></>}
+        <Link href="/scenarios" className="text-muted hover:text-fg">Все сценарии</Link>
       </p>
       <div className={styles.layout}>
         <header className={styles.heading}>
@@ -114,13 +120,14 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
             <Row k="Подъём" v={startupText(startupSec)} />
             <Row k="Стенд живёт" v={`${ttlMin} мин`} />
               {isObservabilityScenario(s.slug) && <Row k="Наблюдаемость" v="Grafana с метриками и логами на время сессии" />}
+              {isObservabilityScenario(s.slug) && capacity?.grafana && <Row k="Grafana сейчас" v={grafanaFull ? "Свободных слотов нет; обнови страницу или выбери другой сценарий" : capacity.grafana.max === null ? "Доступна" : `Доступно · свободно ${capacity.grafana.max - capacity.grafana.active}`} />}
             <Row k="Подсказки" v={hints.length ? hints.map((h) => (h.penalty ? `−${h.penalty}` : "бесплатно")).join(", ") : "нет"} />
           </dl>
           {env.startup?.note && <p className="mt-3 text-xs text-muted">{env.startup.note}</p>}
           <div className="mt-5">
             {active ? (
               <div className="flex flex-col gap-3 text-sm" data-testid="active-session-note">
-                <p>У тебя уже идёт сессия <strong>«{active.scenario.title}»</strong>. Одновременно можно держать один стенд.</p>
+                <p>У тебя уже идёт сессия <strong>«{active.material?.title ?? active.scenario.title}»</strong>. Одновременно можно держать один стенд.</p>
                 <Link className="btn btn-primary justify-center" href={`/sessions/${active.id}`}>
                   Вернуться к сессии
                 </Link>
@@ -131,8 +138,10 @@ export default async function ScenarioPage({ params }: { params: Promise<{ slug:
                 <p className="mt-3 text-xs leading-relaxed" style={{ color: full ? "var(--bad)" : "var(--muted)" }} data-testid="start-note">
                   {full
                     ? "Сейчас все слоты заняты. При попытке запуска появится оценка времени ожидания."
+                    : grafanaFull ? "Слоты Grafana сейчас заняты. Обнови страницу или выбери сценарий без Grafana. Сервер повторно проверит доступность при запуске."
                     : "Таймер начнётся, когда окружение будет готово. Во время запуска стенд можно остановить."}
                 </p>
+                {(full || grafanaFull) && <div className="mt-3 flex flex-wrap items-center gap-3"><CapacityRefresh /><Link href="/scenarios?available=1" className="text-sm underline">Показать свободные стенды</Link></div>}
               </>
             )}
           </div>

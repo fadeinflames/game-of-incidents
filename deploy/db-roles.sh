@@ -32,4 +32,4 @@ esac
 # the role's password: the value is validated above (no quote or backslash can be in it), so it is set by the script itself
 { printf '\\set web_password '"'"'%s'"'"'\n' "$password"; cat deploy/db-roles.sql; } | \
   docker compose exec -T db psql -U wom -d wom -v ON_ERROR_STOP=1 -v "web_role=$role" -q
-echo "db-roles: role $role is in place (writes User, Session, Scenario, ScenarioSubmission; reads the rest)"
+echo "db-roles: role $role is in place (writes User, Session, Scenario, ScenarioSubmission; appends WarmupAttempt; reads the rest)"

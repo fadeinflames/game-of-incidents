@@ -41,6 +41,7 @@ describe.skipIf(!hasDb)("session integrity (integration)", () => {
       create: {
         slug: SLUG,
         title: "snap",
+        debriefMd: "original debrief",
         summary: "s",
         type: "t",
         contextJson: {},
@@ -73,7 +74,7 @@ describe.skipIf(!hasDb)("session integrity (integration)", () => {
     await waitFor(async () => (await svc.get(s.id))?.status === SessionStatus.RUNNING);
     expect((await svc.get(s.id))!.scenarioSnapshot).toMatchObject({ v: 1, graderScript: "echo old-check" });
 
-    await prisma.scenario.update({ where: { id: scenarioId }, data: { graderScript: "echo new-check", hintsJson: [{ level: 1, penalty: 0, text: "new hint" }] } });
+    await prisma.scenario.update({ where: { id: scenarioId }, data: { title: "changed", debriefMd: "new", graderScript: "echo new-check", hintsJson: [{ level: 1, penalty: 0, text: "new hint" }] } });
     try {
       expect(await svc.useHint(s.id, 1)).toEqual({ text: "old hint", penalty: 10 });
       runtime.scripts.length = 0;
@@ -81,12 +82,17 @@ describe.skipIf(!hasDb)("session integrity (integration)", () => {
       expect(runtime.scripts).toEqual(["echo old-check"]);
       expect(session.status).toBe(SessionStatus.FINISHED);
       expect(session.score).toBe(90);
+      await svc.settleDestroys(2000);
+      await waitFor(async () => (await svc.get(s.id))!.scenarioSnapshot === null);
+      const { material } = await prisma.trainingSession.findUniqueOrThrow({ where: { id: s.id }, select: { material: true } });
+      expect(material).toMatchObject({ title: "snap", debriefMd: "original debrief", hintsJson: [{ level: 1, text: "old hint", penalty: 10 }] });
+      expect(JSON.stringify(material)).not.toMatch(/echo|img|ttlMin|Script/);
     } finally {
-      await prisma.scenario.update({ where: { id: scenarioId }, data: { graderScript: "echo old-check", hintsJson: [{ level: 1, penalty: 10, text: "old hint" }] } });
+      await prisma.scenario.update({ where: { id: scenarioId }, data: { title: "snap", debriefMd: "original debrief", graderScript: "echo old-check", hintsJson: [{ level: 1, penalty: 10, text: "old hint" }] } });
     }
-    // the session is over and its sandbox is gone: the copy of the grader script is not kept with it
-    await svc.settleDestroys(2000);
-    await waitFor(async () => (await svc.get(s.id))!.scenarioSnapshot === null);
+    const repeat = await svc.create(owner, scenarioId);
+    expect(repeat.materialId).toBe(s.materialId);
+    await svc.kill(repeat.id, "test");
   });
 
   it("the retention sweep clears the snapshot of an ended session and leaves a running one alone", async () => {

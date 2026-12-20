@@ -1,11 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { postJson } from "@/lib/post-json";
 
 export function LogoutButton() {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,8 +16,9 @@ export function LogoutButton() {
         setError(r.error);
         return;
       }
-      router.push("/login");
-      router.refresh();
+      // Discard the in-memory App Router cache and invalidate other windows of this origin.
+      try { localStorage.setItem("goi-logout", crypto.randomUUID()); } catch {}
+      window.location.replace("/login");
     } finally {
       setBusy(false);
     }

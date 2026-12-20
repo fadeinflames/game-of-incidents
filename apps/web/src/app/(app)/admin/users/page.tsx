@@ -16,10 +16,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const q = (typeof sp.q === "string" ? sp.q : "").trim().slice(0, 64);
   const onlyDisabled = sp.disabled === "1";
+  // Prisma uses ILIKE on PostgreSQL. Login punctuation must stay literal.
+  const contains = q.replace(/[\\%_]/g, "\\$&");
   const limit = parseLimit(sp.limit, 100);
   const rows = await prisma.user.findMany({
     where: {
-      ...(q ? { OR: [{ username: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }] } : {}),
+      ...(q ? { OR: [{ username: { contains, mode: "insensitive" } }, { email: { contains, mode: "insensitive" } }] } : {}),
       ...(onlyDisabled ? { disabledAt: { not: null } } : {}),
     },
     orderBy: [{ role: "asc" }, { createdAt: "desc" }],

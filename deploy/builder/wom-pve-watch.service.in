@@ -1,0 +1,9 @@
+[Unit]
+Description=Wake builder ${WORKER_VMID} only on request from VM ${APP_VMID}
+After=pve-cluster.service pvedaemon.service
+[Service]
+ExecStart=/usr/local/libexec/wom-pve-watch ${APP_VMID} ${WORKER_VMID} wom-builder-${SITE}
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

@@ -42,9 +42,9 @@ export const config = {
   terminalTokenTtlMs: num("TERMINAL_TOKEN_TTL_MS", 60_000),
   // kubernetes graders probe through kubectl exec and may wait for rollouts: minutes, not seconds
   graderTimeoutMs: num("GRADER_TIMEOUT_MS", 240_000),
-  breakTimeoutMs: num("BREAK_TIMEOUT_MS", 240_000),
+  breakTimeoutMs: num("BREAK_TIMEOUT_MS", 300_000),
   // a kind cluster + image loading + manifests + break can take ~90 s on the dev host (owner: up to a minute is fine)
-  provisioningTimeoutMs: num("PROVISIONING_TIMEOUT_MS", 300_000),
+  provisioningTimeoutMs: num("PROVISIONING_TIMEOUT_MS", 480_000),
   defaultTtlMin: num("DEFAULT_TTL_MIN", 45),
   /** accounts without any activity for this many days are disabled (0 = never); owner: 7 days */
   inactiveAccountDays: num("INACTIVE_ACCOUNT_DAYS", 7),

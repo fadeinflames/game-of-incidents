@@ -1,4 +1,4 @@
-export type TimelineKind = "ready" | "hint" | "check" | "incident" | "finished";
+export type TimelineKind = "ready" | "hint" | "check" | "incident" | "finished" | "gap";
 
 export type SessionTimelineEntry = {
   kind: TimelineKind;
@@ -45,18 +45,26 @@ export function projectSessionTimeline(
   events: readonly StoredEvent[],
   readyAt: Date | string | null,
   finishedAt: Date | string | null,
+  totalEvents = events.length,
 ): SessionTimelineEntry[] {
   const start = timestamp(readyAt);
   if (start === null) return [];
 
   const projected: { kind: TimelineKind; at: number; label: string }[] = [];
-  for (const event of events.slice(0, 99)) {
+  // Input is chronological. Reserve space for the actual readyAt, a gap marker and completion on long runs.
+  const truncated = totalEvents > 99;
+  const tail = events.slice(truncated ? -97 : -99);
+  if (truncated) {
+    projected.push({ kind: "ready", at: start, label: "Стенд готов" });
+    projected.push({ kind: "gap", at: start, label: `Пропущено ранних записей журнала — ${totalEvents - tail.length}` });
+  }
+  for (const event of tail) {
     const at = timestamp(event.createdAt);
     if (at === null) continue;
     const payload = record(event.payload);
     if (!payload) continue;
 
-    if (event.kind === "status" && payload.to === "RUNNING") {
+    if (event.kind === "status" && payload.to === "RUNNING" && !truncated) {
       projected.push({ kind: "ready", at, label: "Стенд готов" });
     } else if (event.kind === "hint" && Number.isInteger(payload.level) && Number(payload.level) >= 1 && Number(payload.level) <= 9) {
       projected.push({ kind: "hint", at, label: `Открыта подсказка ${Number(payload.level)}` });

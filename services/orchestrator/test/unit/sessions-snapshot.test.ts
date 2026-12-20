@@ -151,6 +151,7 @@ describe("create() copies the scenario into the session", () => {
     const created: { data: Record<string, unknown> }[] = [];
     const tx = {
       $executeRaw: vi.fn(async () => 0),
+      scenarioMaterial: { upsert: vi.fn() },
       trainingSession: {
         count: vi.fn(async () => 0),
         findFirst: vi.fn(async () => null),

@@ -16,7 +16,7 @@ export function SiteFooter({ signedIn }: { signedIn: boolean }) {
         </p>
         <p className="mt-3 text-xs">© 2026 Maxim Gusev · Game of Incidents</p>
       </div>
-      <nav aria-label="Ссылки внизу страницы" className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs content-start">
+      <nav aria-label="Ссылки внизу страницы" className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs content-start [&_a]:inline-flex [&_a]:min-h-8 [&_a]:items-center">
         <Link href="/scenarios" className="text-[var(--muted)] hover:text-[var(--text)]">
           Сценарии
         </Link>

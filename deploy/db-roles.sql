@@ -2,7 +2,7 @@
 -- psql variables: :web_role (identifier), :web_password (a \set line the script puts in front of this file on the stdin
 -- of psql, so the password is never on a command line).
 --
--- What web writes (grep of apps/web/src): User, Session, Scenario, ScenarioSubmission. It only READS TrainingSession and
+-- What web writes (grep of apps/web/src): User, Session, Scenario, ScenarioSubmission and new WarmupAttempt rows. It only READS TrainingSession and
 -- SessionEvent: the orchestrator is their single writer, so a compromised web process cannot forge or erase sessions,
 -- results and the audit trail. A table added by a later migration is SELECT-only for web until it is listed below.
 \set ON_ERROR_STOP on
@@ -25,6 +25,7 @@ GRANT USAGE ON SCHEMA public TO :"web_role";
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"web_role";
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"web_role";
 GRANT INSERT, UPDATE, DELETE ON "User", "Session", "Scenario", "ScenarioSubmission" TO :"web_role";
+GRANT INSERT ON "WarmupAttempt" TO :"web_role";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"web_role";
 
 -- tables created by later migrations (run as this role) start as SELECT-only for web

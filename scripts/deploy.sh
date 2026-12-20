@@ -99,7 +99,11 @@ on_exit() {
       echo "   roll the code back:  ./scripts/deploy.sh $PREV     (sandboxes keep running)"
     fi
     if [ "$MIGRATED" = 1 ]; then
-      echo "   migrations were APPLIED: if $PREV cannot work with the new schema, restore the dump first: ${PRE_DUMP:-the newest dump in /srv/backups} (docs/runbook-prod-install.md)"
+      if [ -n "$PRE_DUMP" ]; then
+        echo "   migrations were APPLIED: if $PREV cannot work with the new schema, restore $PRE_DUMP first (docs/runbook-prod-install.md)"
+      else
+        echo "   migrations were APPLIED without a fresh dump: verify an independently created restore point before rolling back the database"
+      fi
     fi
   fi
   return 0
@@ -246,7 +250,11 @@ if [ -z "$has_schema" ]; then
   echo "deploy: the database does not answer (cannot tell whether a schema exists) — nothing was restarted. Check 'docker compose logs db', or FORCE=1 to go on without a dump."
   [ "$FORCE" = 1 ] || exit 1
 fi
-if [ "$has_schema" = "t" ]; then
+# A host-local setting survives delivery of a new source tree.
+PRE_DEPLOY_DUMP_DISABLED="${XDG_CONFIG_HOME:-$HOME/.config}/wom/disable-pre-deploy-dumps"
+if [ "$has_schema" = "t" ] && [ -f "$PRE_DEPLOY_DUMP_DISABLED" ]; then
+  echo "== automatic pre-deploy dump disabled on this host"
+elif [ "$has_schema" = "t" ]; then
   echo "== database dump before the migrations (pre-deploy-*: the way back if a migration does not fit the old code)"
   if out=$(BACKUP_PREFIX=pre-deploy- BACKUP_KEEP=5 ./deploy/backup.sh); then
     echo "$out"

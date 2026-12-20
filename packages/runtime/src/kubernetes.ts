@@ -342,6 +342,8 @@ contexts:[{name:"training",context:{cluster:"training",user:"player",namespace:$
 
   private async runInRunner(h: SandboxHandle, script: string, opts: ScriptOptions, image: string): Promise<ExecResult> {
     if (!h.kubeconfig) throw new Error("handle has no kubeconfig");
+    const sessionId = h.clusterName?.slice(KIND_CLUSTER_PREFIX.length) ?? "";
+    const owner = sessionId.startsWith("submission-") ? "submission" : /^(test|run)-/.test(sessionId) ? "cli" : "orchestrator";
     const runner = await this.docker.create({
       image,
       writable: [],
@@ -350,7 +352,7 @@ contexts:[{name:"training",context:{cluster:"training",user:"player",namespace:$
       sudo: false,
       resources: { cpus: 1, memoryMb: 256, pids: 128 },
       networkId: h.networkId,
-      labels: { [SESSION_LABEL]: h.clusterName?.slice(KIND_CLUSTER_PREFIX.length) ?? "", [OWNER_LABEL]: "orchestrator", [PROVIDER_LABEL]: "kubernetes", [ROLE_LABEL]: "runner" },
+      labels: { [SESSION_LABEL]: sessionId, [OWNER_LABEL]: owner, [PROVIDER_LABEL]: "kubernetes", [ROLE_LABEL]: "runner" },
     });
     try {
       const body = script.replace(/^#!.*\n/, "");
@@ -412,14 +414,21 @@ contexts:[{name:"training",context:{cluster:"training",user:"player",namespace:$
     }
   }
 
-  /** tools containers (one per session) plus clusters that have no tools container at all (crashed mid-create) */
+  /** tools containers, disposable runners, and clusters without a tools container (crashed mid-create) */
   async list(): Promise<ListedSandbox[]> {
-    const containers = (await this.docker.listContainers([`${PROVIDER_LABEL}=kubernetes`])).filter((c) => c.labels[ROLE_LABEL] === "tools");
-    const out: ListedSandbox[] = containers.map((c) => ({
-      ...c,
-      handle: { ...c.handle, provider: "kubernetes", clusterName: c.sessionId ? `${KIND_CLUSTER_PREFIX}${c.sessionId}` : undefined, ownsNetwork: true },
-    }));
-    const seen = new Set(out.map((c) => c.sessionId));
+    const containers = await this.docker.listContainers([`${PROVIDER_LABEL}=kubernetes`]);
+    const tools = containers.filter((c) => c.labels[ROLE_LABEL] === "tools");
+    const runners = containers.filter((c) => c.labels[ROLE_LABEL] === "runner");
+    const out: ListedSandbox[] = [
+      ...tools.map((c) => ({
+        ...c,
+        handle: { ...c.handle, provider: "kubernetes" as const, clusterName: c.sessionId ? `${KIND_CLUSTER_PREFIX}${c.sessionId}` : undefined, ownsNetwork: true },
+      })),
+      // A runner is a disposable Docker container, not the cluster itself. Listing it separately lets reconciliation
+      // retry removal after the session's cluster and tools have already disappeared.
+      ...runners.map((c) => ({ ...c, handle: { ...c.handle, ownsNetwork: false } })),
+    ];
+    const seen = new Set(tools.map((c) => c.sessionId));
     // clusters without a tools container: crashed mid-create, or a CLI cluster (`wom scenario test|run`, sessionId test-*/run-*)
     const nodes = await this.docker.docker.listContainers({ all: true, filters: { label: ["io.x-k8s.kind.cluster"] } });
     const createdByCluster = new Map<string, number>();
@@ -432,11 +441,12 @@ contexts:[{name:"training",context:{cluster:"training",user:"player",namespace:$
       const sessionId = name.slice(KIND_CLUSTER_PREFIX.length);
       if (seen.has(sessionId)) continue;
       const cli = /^(test|run)-/.test(sessionId);
+      const owner = sessionId.startsWith("submission-") ? "submission" : cli ? "cli" : "orchestrator";
       out.push({
         handle: { provider: "kubernetes", containerId: "", networkId: name, ownsNetwork: true, clusterName: name },
         sessionId,
         createdAt: new Date(createdByCluster.get(name) ?? 0),
-        labels: { [PROVIDER_LABEL]: "kubernetes", [OWNER_LABEL]: cli ? "cli" : "orchestrator" },
+        labels: { [PROVIDER_LABEL]: "kubernetes", [OWNER_LABEL]: owner },
       });
     }
     return out;

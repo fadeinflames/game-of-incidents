@@ -5,6 +5,7 @@ import { FakeRuntimeProvider, RuntimeRegistry, type ListedSandbox, type RuntimeP
 import { logger } from "../../src/logger";
 import { Reconciler, type ReconcilerOptions } from "../../src/reconciler";
 import type { SessionService } from "../../src/sessions";
+import { submissionSessionId } from "../../src/submission-attempt";
 
 type Row = { id: string; status: SessionStatus; runtimeHandle: SandboxHandle | null; readyAt: Date | null };
 
@@ -12,13 +13,19 @@ const OPTS: ReconcilerOptions = { provisioningTimeoutMs: 60_000, intervalMs: 60_
 const dockerHandle = (n: string): SandboxHandle => ({ provider: "docker", containerId: `c-${n}`, networkId: `n-${n}` });
 const sandbox = (n: string, sessionId: string | null): ListedSandbox => ({ handle: dockerHandle(n), sessionId, createdAt: new Date(Date.now() - 60_000), labels: {} });
 
-function prismaWith(active: () => Row[], over: { expired?: string[]; stuck?: string[] } = {}) {
+function prismaWith(active: () => Row[], over: { expired?: string[]; stuck?: string[]; submissions?: { id: string; updatedAt: Date }[] } = {}) {
   const findMany = vi.fn(async (args: { where: { OR?: unknown; expiresAt?: unknown } }) => {
     if (args.where.OR) return (over.stuck ?? []).map((id) => ({ id }));
     if (args.where.expiresAt) return (over.expired ?? []).map((id) => ({ id }));
     return active();
   });
-  return { prisma: { trainingSession: { findMany } } as unknown as PrismaClient, findMany };
+  return {
+    prisma: {
+      trainingSession: { findMany },
+      scenarioSubmission: { findMany: vi.fn(async () => over.submissions ?? []) },
+    } as unknown as PrismaClient,
+    findMany,
+  };
 }
 
 function sessionsStub(over: Record<string, unknown> = {}) {
@@ -103,6 +110,30 @@ describe("order of the runtime list and the active sessions", () => {
 });
 
 describe("orphans", () => {
+  it("keeps a submission runner while TESTING, then retries it after the row is no longer active", async () => {
+    const [warn] = quiet();
+    const submissions = [{ id: "sub1", updatedAt: new Date(1000) }];
+    const runner = {
+      handle: { provider: "docker", containerId: "runner-1", networkId: "net-k", ownsNetwork: false },
+      sessionId: submissionSessionId("sub1", submissions[0].updatedAt),
+      createdAt: new Date(),
+      labels: { "wom.owner": "submission", "wom.role": "runner" },
+    } satisfies ListedSandbox;
+    const destroy = vi.fn(async () => { throw new Error("daemon busy"); });
+    const { prisma } = prismaWith(() => [], { submissions });
+    const rec = new Reconciler(prisma, { list: async () => [runner], destroy } as unknown as RuntimeProvider, sessionsStub() as unknown as SessionService, OPTS);
+
+    expect(await rec.run()).toMatchObject({ orphans: 0 });
+    expect(destroy).not.toHaveBeenCalled();
+    // A retry of the same submission must not protect the old runner.
+    submissions[0].updatedAt = new Date(1001);
+    expect(submissionSessionId("sub1", submissions[0].updatedAt)).not.toBe(runner.sessionId);
+    expect(await rec.run()).toMatchObject({ orphans: 0 });
+    expect(await rec.run()).toMatchObject({ orphans: 0 });
+    expect(destroy).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.filter((c) => c[1] === "orphan destroy failed")).toHaveLength(2);
+  });
+
   it("are destroyed a few at a time, and every one is logged with its session and age", async () => {
     const [warn] = quiet();
     const gauge = overlap();

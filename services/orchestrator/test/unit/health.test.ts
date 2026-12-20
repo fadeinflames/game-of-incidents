@@ -110,4 +110,15 @@ describe("kubernetes in /health", () => {
     const without = createHealthProbe({ prisma: db() as unknown as PrismaClient, pingDocker: async () => {}, lastReconcileAt: () => new Date(), thresholds: THRESHOLDS });
     expect(await without()).not.toHaveProperty("kubernetes");
   });
+
+  it("reports stale attempt telemetry as a health degradation", async () => {
+    const probe = createHealthProbe({
+      prisma: db() as unknown as PrismaClient,
+      pingDocker: async () => {},
+      lastReconcileAt: () => new Date(),
+      telemetryState: () => ({ activeSessions: 1, staleMetrics: 1, staleLogs: 0, failures: 1, historyLost: 0, degradedSessions: 1 }),
+      thresholds: THRESHOLDS,
+    });
+    expect(await probe()).toMatchObject({ telemetry: { staleMetrics: 1, failures: 1 }, degraded: ["telemetry-stale"] });
+  });
 });

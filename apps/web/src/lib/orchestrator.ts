@@ -97,6 +97,17 @@ export type PlayerSession = {
   score: number | null;
   result: GraderResult | null;
   lastError: string | null;
+  /** Available only while per-attempt telemetry is enabled. */
+  telemetry?: {
+    metricsAgeSec: number | null;
+    logsAgeSec: number | null;
+    lastLogAt: string | null;
+    metricsError: string | null;
+    logsError: string | null;
+    consecutiveFailures: number;
+    historyLost: boolean;
+    warning: boolean;
+  } | null;
 };
 
 export type GraderResult =

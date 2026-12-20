@@ -5,7 +5,7 @@ import { createLimiter } from "./concurrency";
 import { computeScore, GRADER_ERRORS, parseGraderOutput, playerResult, type GraderResult } from "./grader";
 import type { EgressState } from "./guards";
 import { logger } from "./logger";
-import { pinnedEnvironment, pinnedScenario, snapshotScenario, type PinnedScenario } from "./scenario-snapshot";
+import { pinnedEnvironment, pinnedScenario, scenarioMaterial, snapshotScenario, type PinnedScenario } from "./scenario-snapshot";
 import {
   ProvisioningAborted,
   shellFromEnvironment,
@@ -155,7 +155,9 @@ export class SessionService {
         throw new QuotaError(`Все ${this.opts.maxK8sSessions ?? 3} Kubernetes-стендов заняты. ${await this.etaText(tx, "kubernetes")}`);
       }
       // the copy of the scenario this session will run on: a re-import while it runs changes the catalog, not this session
-      return tx.trainingSession.create({ data: { userId, scenarioId, status: SessionStatus.REQUESTED, provider, clientIp, scenarioSnapshot: snapshotScenario(scenario) } });
+      const material = scenarioMaterial(scenario);
+      await tx.scenarioMaterial.upsert({ where: { id: material.id }, create: material, update: {}, select: { id: true } });
+      return tx.trainingSession.create({ data: { userId, scenarioId, materialId: material.id, status: SessionStatus.REQUESTED, provider, clientIp, scenarioSnapshot: snapshotScenario(scenario) } });
     });
     await this.event(session.id, "status", { to: SessionStatus.REQUESTED });
 
@@ -442,15 +444,19 @@ export class SessionService {
 
   /** live occupancy for the catalog; etaMin = when the earliest slot frees up at the latest (null = unknown) */
   async capacity() {
-    const [all, k8s, allEta, k8sEta] = await Promise.all([
+    const observedSlugs = this.opts.observedSlugs;
+    const grafanaMax = observedSlugs?.size ? this.opts.maxObservabilitySessions || null : 0;
+    const [all, k8s, grafana, allEta, k8sEta] = await Promise.all([
       this.prisma.trainingSession.count({ where: { status: { in: ACTIVE_STATUSES } } }),
       this.prisma.trainingSession.count({ where: { status: { in: ACTIVE_STATUSES }, provider: "kubernetes" } }),
+      observedSlugs?.size ? this.prisma.trainingSession.count({ where: { status: { in: ACTIVE_STATUSES }, scenario: { slug: { in: [...observedSlugs] } } } }) : 0,
       this.nextFreeMin(this.prisma),
       this.nextFreeMin(this.prisma, "kubernetes"),
     ]);
     return {
       all: { active: all, max: this.opts.maxSessionsGlobal, etaMin: allEta },
       kubernetes: { active: k8s, max: this.opts.maxK8sSessions ?? 3, etaMin: k8sEta },
+      grafana: { active: grafana, max: grafanaMax },
     };
   }
 

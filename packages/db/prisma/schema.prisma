@@ -50,8 +50,29 @@ model User {
   updatedAt        DateTime          @updatedAt
   sessions         Session[]
   trainingSessions TrainingSession[]
+  warmupAttempts   WarmupAttempt[]
   submissions      ScenarioSubmission[]
   scenarios        Scenario[]        @relation("ScenarioAuthor")
+}
+
+// Append-only practice history. The last row per skill is also its review state.
+model WarmupAttempt {
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submissionId String
+  taskId       String
+  variant      String
+  revision     Int
+  step         Int
+  selected     String[]
+  correct      Boolean
+  independent  Boolean
+  review       String?
+  createdAt    DateTime @default(now())
+
+  @@id([userId, submissionId])
+  @@unique([userId, taskId, step])
+  @@index([userId, taskId, revision, variant])
 }
 
 // Browser auth session (cookie), ported from wom-games.
@@ -127,11 +148,29 @@ model ScenarioSubmission {
   @@index([scenarioId])
 }
 
+// Content-addressed player materials. Only the ephemeral snapshot holds scripts and runtime configuration.
+model ScenarioMaterial {
+  id              String     @id
+  title           String
+  summary         String
+  difficulty      Difficulty
+  durationMin     Int
+  briefMd         String?
+  debriefMd       String?
+  guideMd         String?
+  hintsJson       Json
+  sourcesJson     Json
+  environmentJson Json
+  sessions        TrainingSession[]
+}
+
 model TrainingSession {
   id            String        @id @default(cuid())
   userId        String
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   scenarioId    String
+  materialId    String?
+  material      ScenarioMaterial? @relation(fields: [materialId], references: [id], onDelete: Restrict)
   scenario      Scenario      @relation(fields: [scenarioId], references: [id], onDelete: Restrict)
   status        SessionStatus @default(REQUESTED)
   provider      String        @default("docker") // docker | kubernetes (ADR-0008), for quotas
@@ -157,6 +196,7 @@ model TrainingSession {
   @@index([status, expiresAt])
   @@index([clientIp, status])
   @@index([scenarioId, status])
+  @@index([materialId])
   @@index([userId, createdAt])
   @@index([status, createdAt])
 }

@@ -14,7 +14,7 @@ import type { Reconciler } from "./reconciler";
 import type { SubmissionRunner } from "./submissions";
 
 export type ServerDeps = {
-  observations?: Pick<import("./observability").ObservationManager, "proxy">;
+  observations?: Pick<import("./observability").ObservationManager, "proxy" | "status" | "health">;
   sessions: SessionService;
   tokens: TerminalTokenStore;
   internalToken: string;
@@ -286,7 +286,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       const clientIp = str(body.clientIp).trim();
       const counted = deps.ipLimits ? deps.ipLimits.observe(clientIp) : isIP(clientIp) ? clientIp : undefined;
       const s = await deps.sessions.create(userId, scenarioId, { clientIp: counted });
-      return json(res, 201, await deps.sessions.playerView(s));
+      return json(res, 201, { ...await deps.sessions.playerView(s), ...(deps.observations ? { telemetry: deps.observations.status(s.id) } : {}) });
     }
 
     const m = path.match(/^\/sessions\/([A-Za-z0-9_-]+)(?:\/([a-z-]+)(?:\/(\d+))?)?$/);
@@ -299,14 +299,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, deps:
       const session = userId ? await deps.sessions.getOwned(id, userId) : null;
       if (!session) return json(res, 404, { error: "Сессия не найдена." });
 
-      if (!action && req.method === "GET") return json(res, 200, await deps.sessions.playerView(session));
+      if (!action && req.method === "GET") return json(res, 200, { ...await deps.sessions.playerView(session), ...(deps.observations ? { telemetry: deps.observations.status(id) } : {}) });
       if (!action && req.method === "DELETE") {
         await deps.sessions.kill(id, "killed by user");
         return json(res, 200, toPlayerView((await deps.sessions.get(id))!));
       }
       if (action === "check" && req.method === "POST") {
         const { session: s, result } = await deps.sessions.check(id);
-        return json(res, 200, { session: toPlayerView(s), result });
+        return json(res, 200, { session: { ...toPlayerView(s), ...(deps.observations ? { telemetry: deps.observations.status(id) } : {}) }, result });
       }
       if (action === "terminal-token" && req.method === "POST") {
         await deps.sessions.terminalTarget(id); // throws unless RUNNING

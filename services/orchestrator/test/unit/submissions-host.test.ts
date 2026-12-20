@@ -145,7 +145,9 @@ describe("a test that never ends or never wrote its verdict", () => {
   it("a run past the total limit is abandoned (FAILED) and the next submission is tested", async () => {
     quiet();
     const { prisma, writes } = prismaFor(SCENARIO("container"));
-    const runner = new SubmissionRunner(prisma, new FakeRuntimeProvider(), { dockerSocket: "/nonexistent", host: host().host, maxRunMs: 30 });
+    const runtime = new FakeRuntimeProvider();
+    vi.spyOn(runtime, "list").mockRejectedValue(new Error("daemon unavailable during cleanup"));
+    const runner = new SubmissionRunner(prisma, runtime, { dockerSocket: "/nonexistent", host: host().host, maxRunMs: 30, cleanupTimeoutMs: 10 });
     const seen: string[] = [];
     (runner as unknown as { run(id: string): Promise<void> }).run = async (id: string) => {
       seen.push(id);

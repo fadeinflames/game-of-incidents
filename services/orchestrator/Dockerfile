@@ -4,7 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 # kubernetes runtime (ADR-0008): kind drives the sandbox daemon through the docker CLI (DOCKER_HOST=unix:///var/run/docker.sock)
 ARG KIND_VERSION=v0.33.0
-RUN apk add --no-cache docker-cli  && wget -qO /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"  && chmod 0755 /usr/local/bin/kind
+RUN apk add --no-cache docker-cli docker-cli-buildx && wget -qO /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"  && chmod 0755 /usr/local/bin/kind
 
 COPY package.json package-lock.json ./
 COPY packages/db/package.json packages/db/

@@ -1,5 +1,5 @@
 import { FakeRuntimeProvider } from "@wom/runtime";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { loadScenarioFolder } from "../src/load";
 import { parseGrader } from "../src/grader";
 import { cleanupCommands, runScenarioTest } from "../src/test-runner";
@@ -89,10 +89,42 @@ describe("runScenarioTest --keep", () => {
     expect(lines.join("\n")).toContain("docker rm -f fake-1");
   });
 
+  it("refuses to create a second container when cleanup of the baseline is still pending", async () => {
+    const bundle = loadScenarioFolder(scenarioDir({ kind: "container" }));
+    bundle.meta.test.baseline = "pass";
+    const runtime = new FakeRuntimeProvider();
+    runtime.scriptResponder = () => out(verdict(true));
+    const create = vi.spyOn(runtime, "create");
+    vi.spyOn(runtime, "destroy").mockImplementation(() => new Promise(() => {}));
+    await expect(runScenarioTest(runtime, bundle, { ...fast, cleanupTimeoutMs: 5 })).rejects.toThrow("Baseline sandbox cleanup");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it("destroys the sandbox otherwise", async () => {
     const { bundle, runtime } = setup();
     await runScenarioTest(runtime, bundle, fast);
     expect(runtime.sandboxes.size).toBe(0);
+  });
+
+  it("passes cancellation to running scripts and destroys the sandbox before returning", async () => {
+    const { bundle, runtime } = setup();
+    bundle.meta.test.baseline = "skip";
+    runtime.scriptDelayMs = 100;
+    const controller = new AbortController();
+    const run = runScenarioTest(runtime, bundle, { ...fast, signal: controller.signal, cleanupTimeoutMs: 200 });
+    await vi.waitFor(() => expect(runtime.sandboxes.size).toBe(1));
+    await vi.waitFor(() => expect(runtime.scripts.length).toBeGreaterThan(0));
+    controller.abort(new Error("cancelled"));
+    await expect(run).rejects.toThrow("cancelled");
+    expect(runtime.sandboxes.size).toBe(0);
+  });
+
+  it("labels author-test sandboxes for immediate orphan cleanup after the submission leaves TESTING", async () => {
+    const { bundle, runtime } = setup();
+    bundle.meta.test.baseline = "skip";
+    const create = vi.spyOn(runtime, "create");
+    await runScenarioTest(runtime, bundle, { ...fast, owner: "submission", sessionId: "submission-sub1" });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ labels: expect.objectContaining({ "wom.session": "submission-sub1", "wom.owner": "submission" }) }));
   });
 
   it("lists the cluster, the container and an owned network", () => {

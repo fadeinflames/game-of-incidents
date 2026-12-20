@@ -6,10 +6,10 @@ import { prisma } from "@wom/db";
 
 export const dynamic = "force-dynamic";
 
-type OrchestratorHealth = { ok?: unknown; degraded?: unknown; disk?: { usedPct?: unknown }; egress?: unknown };
+type OrchestratorHealth = { ok?: unknown; degraded?: unknown; disk?: { usedPct?: unknown }; egress?: unknown; telemetry?: unknown };
 
 export async function GET() {
-  const checks: { db: boolean; orchestrator: boolean; disk: number | null; egress: string | null } = { db: false, orchestrator: false, disk: null, egress: null };
+  const checks: { db: boolean; orchestrator: boolean; disk: number | null; egress: string | null; telemetry?: unknown } = { db: false, orchestrator: false, disk: null, egress: null };
   // what the orchestrator itself reports as wrong while it still answers (docker down, reconciler stalled, a run of FAILED sessions)
   let degraded: string[] = [];
   try {
@@ -25,6 +25,7 @@ export async function GET() {
     const usedPct = body?.disk?.usedPct;
     if (typeof usedPct === "number" && Number.isFinite(usedPct)) checks.disk = Math.floor(usedPct);
     if (body?.egress === "ok" || body?.egress === "stale" || body?.egress === "off") checks.egress = body.egress;
+    if (body?.telemetry && typeof body.telemetry === "object") checks.telemetry = body.telemetry;
     if (Array.isArray(body?.degraded)) degraded = body.degraded.filter((d): d is string => typeof d === "string").slice(0, 10);
     else if (body?.ok === false) degraded = ["orchestrator"];
   } catch {

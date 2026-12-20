@@ -29,6 +29,7 @@ Game of Incidents - наследник текстовой игры wom-games
 
 scenarios/cert-expired/k8s/00-cert-manager.yaml
     cert-manager v1.17.2 (CRD, RBAC, Deployments). Copyright 2022 The cert-manager Authors.
+    В трёх Deployment заданы запросы и лимиты CPU и памяти для учебного кластера.
     Лицензия: Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
     Заголовок с уведомлением об авторских правах и лицензии сохранён в начале файла.
     Проект: https://github.com/cert-manager/cert-manager
@@ -44,7 +45,7 @@ scenarios/ghost-route/k8s/00-ingress-nginx.yaml
 scenarios/lying-autoscaler/k8s/00-metrics-server.yaml
     Манифест metrics-server, образ registry.k8s.io/metrics-server/metrics-server:v0.7.2.
     Структура и имена ресурсов повторяют официальный components.yaml проекта
-    Kubernetes SIGs metrics-server (файл адаптирован под kind: флаг --kubelet-insecure-tls). Лицензия проекта:
+    Kubernetes SIGs metrics-server (добавлен флаг --kubelet-insecure-tls для kind и заданы ресурсы). Лицензия проекта:
     Apache License 2.0.
     Проект: https://github.com/kubernetes-sigs/metrics-server
 

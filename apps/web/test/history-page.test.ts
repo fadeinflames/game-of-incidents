@@ -6,10 +6,11 @@ import { parseHistoryParams } from "@/lib/history-query";
 const db = vi.hoisted(() => ({
   count: vi.fn(),
   groupBy: vi.fn(),
+  titles: vi.fn(),
   findMany: vi.fn(),
 }));
 
-vi.mock("@wom/db", () => ({ prisma: { trainingSession: db } }));
+vi.mock("@wom/db", () => ({ prisma: { trainingSession: db, $queryRaw: db.titles } }));
 vi.mock("@/lib/auth", () => ({ requireUser: async () => ({ id: "user-1" }) }));
 
 function session(overrides: Record<string, unknown> = {}) {
@@ -35,6 +36,10 @@ describe("training history page", () => {
   beforeEach(() => {
     db.count.mockReset().mockResolvedValue(0);
     db.groupBy.mockReset().mockResolvedValue([]);
+    db.titles.mockReset().mockResolvedValue([
+      { scenarioId: "a", materialId: "v1", title: "Nginx отдаёт 502" },
+      { scenarioId: "a", materialId: null, title: "Cache" },
+    ]);
     db.findMany.mockReset().mockResolvedValue([]);
   });
 
@@ -70,7 +75,7 @@ describe("training history page", () => {
     const query = db.findMany.mock.calls[0][0];
     expect(query.where).toMatchObject({
       userId: "user-1",
-      scenario: { title: { contains: "CACHE", mode: "insensitive" } },
+      AND: [{ OR: [{ materialId: { in: [] } }, { materialId: null, scenarioId: { in: ["a"] } }] }],
       status: { in: ["REQUESTED", "PROVISIONING", "READY", "RUNNING", "CHECKING"] },
     });
     expect(query.take).toBe(31);
@@ -78,6 +83,24 @@ describe("training history page", () => {
     expect(query.select).not.toHaveProperty("clientIp");
     expect(query.select).toMatchObject({ scenario: { select: { title: true, slug: true, isPublished: true } } });
     expect(db.count.mock.calls[2][0].where).not.toHaveProperty("OR");
+  });
+
+  it("matches words in the archived title, folds ё and keeps wildcard characters literal", async () => {
+    db.count.mockResolvedValue(1);
+    db.findMany.mockResolvedValue([session({ material: { title: "Nginx отдаёт 502" } })]);
+    const html = await render({ q: "502 ОТДАЕТ nginx" });
+    expect(html).toContain("Nginx отдаёт 502");
+    expect(html).not.toContain("Проверка кэша");
+    expect(db.titles.mock.calls[0][1]).toBe("user-1");
+    expect(db.findMany.mock.calls[0][0].where.AND[0].OR).toEqual([
+      { materialId: { in: ["v1"] } }, { materialId: null, scenarioId: { in: [] } },
+    ]);
+    for (const q of ["%", "_", "\\"]) {
+      await render({ q });
+      expect(db.findMany.mock.calls.at(-1)![0].where.AND[0].OR).toEqual([
+        { materialId: { in: [] } }, { materialId: null, scenarioId: { in: [] } },
+      ]);
+    }
   });
 
   it("shows explicit continue, results, and retry actions only where applicable", async () => {
@@ -121,7 +144,7 @@ describe("training history page", () => {
   });
 
   it("offers a reset for an empty filtered result and rejects invalid filter values", async () => {
-    db.count.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => where.userId === "user-1" && !where.scenario && !where.status ? 5 : 0);
+    db.count.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => where.userId === "user-1" && !where.AND && !where.status ? 5 : 0);
     const html = await render({ q: "no such scenario", outcome: "unknown", cursor: "bad" });
     expect(html).toContain('data-testid="history-empty-filtered"');
     expect(html).toContain("По этим условиям тренировок нет.");
@@ -129,14 +152,14 @@ describe("training history page", () => {
     expect(html).toContain('value="all" selected');
     expect(db.findMany.mock.calls[0][0].where).toEqual({
       userId: "user-1",
-      scenario: { title: { contains: "no such scenario", mode: "insensitive" } },
+      AND: [{ OR: [{ materialId: { in: [] } }, { materialId: null, scenarioId: { in: [] } }] }],
     });
   });
 
   it("returns to the first filtered page when a valid cursor has gone stale", async () => {
     db.count.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
       if (where.hintsUsed) return 2;
-      if (where.scenario) return 4;
+      if (where.AND) return 4;
       return 12;
     });
     db.findMany.mockResolvedValue([]);

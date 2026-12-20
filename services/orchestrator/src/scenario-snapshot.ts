@@ -1,7 +1,9 @@
 // A session runs on the scenario as it was when the player pressed "start". Scenario rows are rewritten in place by every
 // import (seed, /api/import, a moderator's approval), so without a copy a deploy that ships a new check.sh would grade
 // a running session by the new script against a stand broken by the old one, and shift its hints and their penalties.
+import { createHash } from "node:crypto";
 import type { Prisma, Scenario } from "@wom/db";
+import { parseSources } from "@wom/scenario";
 import { parseEnvironment, type Environment } from "@wom/runtime";
 
 export type PinnedHint = { level: number; text: string; penalty: number };
@@ -41,6 +43,27 @@ export function readHints(json: unknown): PinnedHint[] {
     out.push({ level: h.level, text: h.text, penalty: typeof h.penalty === "number" ? h.penalty : 0 });
   }
   return out;
+}
+
+// Keep this projection explicit. Raw environment, grading scripts and solution never belong in the archive.
+export function scenarioMaterial(s: Scenario): Prisma.ScenarioMaterialCreateInput {
+  const env = isObject(s.environmentJson) ? s.environmentJson : {};
+  const startup = isObject(env.startup) ? env.startup : {};
+  const material = {
+    title: s.title, summary: s.summary, difficulty: s.difficulty, durationMin: s.durationMin,
+    briefMd: s.briefMd, debriefMd: s.debriefMd, guideMd: s.guideMd,
+    hintsJson: readHints(s.hintsJson),
+    sourcesJson: parseSources(s.sourcesJson),
+    environmentJson: {
+      kind: env.kind === "kubernetes" ? "kubernetes" : "container",
+      startup: {
+        ...(typeof startup.expectedSec === "number" && { expectedSec: startup.expectedSec }),
+        ...(typeof startup.note === "string" && { note: startup.note }),
+      },
+    },
+  };
+  const id = createHash("sha256").update(JSON.stringify(material)).digest("hex");
+  return { id, ...material };
 }
 
 export function snapshotScenario(s: ScenarioSource): Prisma.InputJsonValue {

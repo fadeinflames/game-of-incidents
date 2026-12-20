@@ -201,10 +201,10 @@ describe("break-wait-budget", () => {
     expect(breakWaitBudgetSec(sh("kubectl rollout status deploy/x --timeout=180s || true"))).toBe(0);
   });
 
-  it("warns above 240 s and only then", () => {
+  it("warns above 300 s and only then", () => {
     const loop = (n: number) => `#!/bin/sh\ni=0\nwhile [ $i -lt ${n} ]; do\n  i=$((i + 1)); sleep 3\ndone\n`;
-    expect(rules({ files: { "break.sh": loop(80) } })).toEqual([]);
-    expect(rules({ files: { "break.sh": loop(90) } }, "warning")).toContain("break-wait-budget");
+    expect(rules({ files: { "break.sh": loop(100) } })).toEqual([]);
+    expect(rules({ files: { "break.sh": loop(101) } }, "warning")).toContain("break-wait-budget");
   });
 });
 

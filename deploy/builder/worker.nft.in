@@ -1,0 +1,22 @@
+table inet wom_builder
+delete table inet wom_builder
+table inet wom_builder {
+ chain input {
+   type filter hook input priority 0; policy drop;
+   ct state established,related accept
+   iifname "lo" accept
+   ip saddr { ${PVE_IP}, ${APP_IP} } tcp dport 22 accept
+ }
+ chain output {
+   type filter hook output priority 0; policy drop;
+   ct state established,related accept
+   ip daddr ${WORKER_IP} tcp dport 3128 accept
+   meta skuid ${WORKER_UID} counter drop
+   oifname "lo" accept
+   ip daddr { 1.1.1.1, 9.9.9.9 } udp dport 53 accept
+   ip daddr { 1.1.1.1, 9.9.9.9 } tcp dport 53 accept
+   ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } drop
+   meta skuid ${PROXY_UID} tcp dport { 80,443 } accept
+ }
+ chain forward { type filter hook forward priority 0; policy drop; }
+}

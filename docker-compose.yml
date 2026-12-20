@@ -45,6 +45,7 @@ services:
       INACTIVE_ACCOUNT_DAYS: ${INACTIVE_ACCOUNT_DAYS:-7}
       PORT: "8080"
       DOCKER_SOCKET: /var/run/docker.sock
+      SUBMISSION_BUILDER: local  # development only, trusted scenarios
       MAX_SESSIONS_PER_USER: "1"
       MAX_SESSIONS_GLOBAL: "10"
       MAX_K8S_SESSIONS: "3"

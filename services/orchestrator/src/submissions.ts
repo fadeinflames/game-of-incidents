@@ -11,6 +11,8 @@ const TESTABLE: SubmissionStatus[] = [SubmissionStatus.UPLOADED, SubmissionStatu
 import type { RuntimeProvider, SandboxSpec } from "@wom/runtime";
 import { extractScenarioZip, lintBundle, loadScenarioFolder, runScenarioTest, toImportRecord, type ScenarioBundle } from "@wom/scenario";
 import { logger } from "./logger";
+import { buildSubmissionImage } from "./submission-build";
+import { submissionSessionId } from "./submission-attempt";
 
 const BUILD_LOG_TAIL_BYTES = 64 * 1024;
 const KILL_GRACE_MS = 10_000;
@@ -22,8 +24,9 @@ const KILL_GRACE_MS = 10_000;
 export function runWithLogTail(
   cmd: string,
   args: string[],
-  opts: { env?: NodeJS.ProcessEnv; timeoutMs: number; tailBytes: number },
+  opts: { env?: NodeJS.ProcessEnv; timeoutMs: number; tailBytes: number; signal?: AbortSignal },
 ): Promise<{ code: number | null; timedOut: boolean; log: string }> {
+  opts.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { env: opts.env, stdio: ["ignore", "pipe", "pipe"] });
     let tail: Buffer = Buffer.alloc(0);
@@ -35,15 +38,22 @@ export function runWithLogTail(
     child.stderr.on("data", keep);
     let timedOut = false;
     let hardKill: NodeJS.Timeout | undefined;
-    const timer = setTimeout(() => {
+    let abortListener: (() => void) | undefined;
+    const stop = () => {
       timedOut = true;
       child.kill("SIGTERM");
       hardKill = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+    };
+    const timer = setTimeout(() => {
+      stop();
     }, opts.timeoutMs);
     const done = () => {
       clearTimeout(timer);
       clearTimeout(hardKill);
+      if (abortListener) opts.signal?.removeEventListener("abort", abortListener);
     };
+    abortListener = stop;
+    opts.signal?.addEventListener("abort", abortListener, { once: true });
     child.on("error", (err) => {
       done();
       reject(err);
@@ -119,9 +129,12 @@ export type SubmissionRunnerOptions = {
   testTimeoutMs?: number;
   /** a run that takes longer than this in total is abandoned and marked FAILED, so the queue never hangs on it (default 45 min) */
   maxRunMs?: number;
+  /** after cancellation, let the build and scenario cleanup finish before another queued run starts (default 30 s) */
+  cleanupTimeoutMs?: number;
 };
 
 const DEFAULT_MAX_RUN_MS = 45 * 60_000;
+const DEFAULT_CLEANUP_TIMEOUT_MS = 30_000;
 /** a TESTING row nobody in this process owns is given this long before it is failed (a database blip may be delaying its own write) */
 export const STUCK_TESTING_GRACE_MS = 5 * 60_000;
 
@@ -197,16 +210,49 @@ export class SubmissionRunner {
     const expired = new Promise<"expired">((resolve) => {
       timer = setTimeout(() => resolve("expired"), limit);
     });
+    const work = this.run(id, startedAt, controller.signal).then(() => "done" as const, (err) => {
+      logger.error({ err: err instanceof Error ? err.message : String(err), submissionId: id }, "submission test crashed");
+      return "done" as const;
+    });
     try {
-      const outcome = await Promise.race([this.run(id, startedAt, controller.signal).then(() => "done" as const), expired]);
+      const outcome = await Promise.race([work, expired]);
       if (outcome === "expired") {
         logger.error({ submissionId: id, limitMs: limit }, "submission test abandoned: it ran past the time limit");
         const reason = `Прогон остановлен: превышен общий лимит времени ${Math.round(limit / 60_000)} мин.`;
         controller.abort(new Error(reason));
-        await this.failTesting(id, startedAt, reason);
+        const cleanupMs = this.opts.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS;
+        let cleanupTimer: NodeJS.Timeout | undefined;
+        const settled = await Promise.race([work.then(() => true), new Promise<false>((resolve) => { cleanupTimer = setTimeout(() => resolve(false), cleanupMs); })]);
+        if (cleanupTimer) clearTimeout(cleanupTimer);
+        try {
+          if (!settled) {
+            await this.forceCleanup(submissionSessionId(id, startedAt), cleanupMs);
+            logger.error({ submissionId: id, cleanupMs }, "submission cleanup did not settle; resources were handed to reconciliation");
+          }
+        } finally {
+          await this.failTesting(id, startedAt, reason);
+        }
       }
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** Last-resort cleanup for a provider call that did not settle after cancellation; matching labels isolate this test. */
+  private async forceCleanup(sessionId: string, timeoutMs: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const cleanup = (async () => {
+      const sandboxes = await this.runtime.list();
+      // Cluster handles come first: Kubernetes destroy also removes its tools and every runner for that session.
+      const matches = sandboxes.filter((sb) => sb.sessionId === sessionId);
+      for (const sb of matches.sort((a, b) => Number(Boolean(b.handle.clusterName)) - Number(Boolean(a.handle.clusterName)))) {
+        await this.runtime.destroy(sb.handle).catch(() => {});
+      }
+    })();
+    try {
+      await Promise.race([cleanup, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -249,6 +295,7 @@ export class SubmissionRunner {
     });
     if (!claimed.count) return;
     const attempt = { id, status: SubmissionStatus.TESTING, updatedAt: startedAt };
+    const sessionId = submissionSessionId(id, startedAt);
     logger.info({ submissionId: id, slug: sub.slug }, "submission test started");
 
     let tmp: string | null = null;
@@ -266,25 +313,28 @@ export class SubmissionRunner {
       if (lintErrors.length) throw new Error(`lint: ${lintErrors.map((e) => e.message).join("; ")}`);
       if (!declared.meta.environment) throw new Error("текстовый сценарий без окружения: нечего проверять");
       // the image is built under the submission's own tag (the one lint checked is the author's, see submissionImageTag)
-      const bundle = retagScenarioFolder(declared, submissionImageTag(declared.meta.slug, id));
+      const bundle = retagScenarioFolder(declared, submissionImageTag(declared.meta.slug, sessionId));
       const env = bundle.meta.environment!;
       // the build writes to the same disk as the stands, and a kubernetes stand needs the egress guard alive
       await this.opts.host.assertHostReady(env.kind === "kubernetes" ? "kubernetes" : "docker");
       signal?.throwIfAborted();
 
-      // build the image on the sandbox daemon
+      // Only a tagged result is loaded into the sandbox when using the isolated builder.
       let buildLog = "";
       if (env.build) {
         const tag = builtImageTag(env)!;
         const ctx = path.join(dir, env.build);
         const timeoutMs = this.opts.buildTimeoutMs ?? 10 * 60_000;
-        const r = await runWithLogTail("docker", ["build", "--pull=false", "-t", tag, ctx], {
-          env: { ...process.env, DOCKER_HOST: `unix://${this.opts.dockerSocket}` },
+        const r = await buildSubmissionImage(runWithLogTail, {
+          dockerSocket: this.opts.dockerSocket, tag, context: ctx,
           timeoutMs,
           tailBytes: BUILD_LOG_TAIL_BYTES,
+          signal,
         }).catch((err: Error) => {
+          if (signal?.aborted) signal.throwIfAborted();
           throw new Error(`docker build failed: ${scrubHostPaths(err.message)}`);
         });
+        signal?.throwIfAborted();
         if (r.timedOut) {
           const limit = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} мин` : `${Math.round(timeoutMs / 1000)} с`;
           throw new Error(`docker build остановлен: превышен лимит времени ${limit}`);
@@ -294,7 +344,14 @@ export class SubmissionRunner {
       }
 
       signal?.throwIfAborted();
-      const t = await runScenarioTest(guardedRuntime(this.runtime, this.opts.host, `submission-${id}`), bundle, { timeoutMs: this.opts.testTimeoutMs, log: (l) => logger.debug({ submissionId: id }, l) });
+      const t = await runScenarioTest(guardedRuntime(this.runtime, this.opts.host, sessionId), bundle, {
+        timeoutMs: this.opts.testTimeoutMs,
+        cleanupTimeoutMs: Math.min(this.opts.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS, 15_000),
+        sessionId,
+        owner: "submission",
+        signal,
+        log: (l) => logger.debug({ submissionId: id }, l),
+      });
       signal?.throwIfAborted();
       report = { ok: t.ok, steps: t.steps, timings: t.timings, build: buildLog };
       // the record stored at upload time is what gets published; keep it in sync with what was tested

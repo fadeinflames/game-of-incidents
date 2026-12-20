@@ -69,6 +69,7 @@ services:
       DISK_REFUSE_PCT: ${DISK_REFUSE_PCT:-85}
       DISK_KILL_PCT: ${DISK_KILL_PCT:-93}
       SUBMISSION_BUILD_TIMEOUT_MS: ${SUBMISSION_BUILD_TIMEOUT_MS:-600000}
+      SUBMISSION_BUILDER: isolated
       # limits of every kind node of a Kubernetes session; worst case MAX_K8S_SESSIONS x nodes x memory must fit the host
       KIND_NODE_MEMORY_MB: ${KIND_NODE_MEMORY_MB:-4096}
       KIND_NODE_CPUS: ${KIND_NODE_CPUS:-2}

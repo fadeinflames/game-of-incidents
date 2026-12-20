@@ -10,6 +10,7 @@ export function AppNav({ username, role }: { username: string; role: string }) {
     { href: "/history", label: "История" },
     { href: "/author", label: "Автору" },
     { href: "/changelog", label: "Что нового" },
+    { href: "/install", label: "Установка PWA" },
     ...(role === "admin" ? [{ href: "/admin", label: "Админка" }] : []),
   ];
   return (

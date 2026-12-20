@@ -1,0 +1,41 @@
+.practice {
+  min-width: 0;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--panel)), var(--panel) 48%);
+}
+
+.practice-data {
+  background: var(--inset);
+  color: var(--text);
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.practice-option {
+  border-color: var(--border);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.practice-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.practice-correct,
+.practice-evidence {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, var(--panel));
+}
+
+.practice-evidence {
+  display: block;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+  font-weight: 700;
+}
+
+.practice-feedback {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: var(--panel-2);
+}

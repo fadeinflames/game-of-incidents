@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DIFFICULTY } from "@/lib/labels";
 import { ProgressBadge } from "./progress-badge";
-import type { ScenarioCard } from "./scenarios-view";
+import type { CatalogCapacity, ScenarioCard } from "./scenarios-view";
 import { scenarioCover } from "./scenario-cover";
+import { safeCatalogReturnTo } from "@/lib/catalog-filters";
 import styles from "./scenarios.module.css";
 
 export const KIND: Record<ScenarioCard["kind"], string> = { container: "Linux‑хост", kubernetes: "Kubernetes" };
@@ -15,7 +17,8 @@ function cardStep(track: HTMLUListElement) {
   return second ? second.getBoundingClientRect().left - first.getBoundingClientRect().left : track.clientWidth;
 }
 
-export function ScenarioCarousel({ level, note, items }: { level: ScenarioCard["difficulty"]; note: string; items: ScenarioCard[] }) {
+export function ScenarioCarousel({ level, note, items, capacity, favorites = [], onToggleFavorite }: { level: ScenarioCard["difficulty"] | "SEARCH"; note: string; items: ScenarioCard[]; capacity?: CatalogCapacity | null; favorites?: string[]; onToggleFavorite?: (id: string) => void }) {
+  const heading = level === "SEARCH" ? "Результаты поиска" : DIFFICULTY[level];
   const trackRef = useRef<HTMLUListElement>(null);
   const [view, setView] = useState({ first: 1, last: items.length, prev: false, next: false });
   const measure = useCallback(() => {
@@ -66,7 +69,7 @@ export function ScenarioCarousel({ level, note, items }: { level: ScenarioCard["
     <section className={styles.row} aria-labelledby={`level-${level}`} data-testid={`level-${level}`}>
       <div className={styles.rowHeader}>
         <div className={styles.rowTitle}>
-          <h2 id={`level-${level}`}>{DIFFICULTY[level]}</h2>
+          <h2 id={`level-${level}`}>{heading}</h2>
           <p>{note}</p>
         </div>
         <div className={styles.controls}>
@@ -75,7 +78,7 @@ export function ScenarioCarousel({ level, note, items }: { level: ScenarioCard["
           </span>
           {overflow && (["prev", "next"] as const).map((direction) => (
             <button key={direction} type="button" className={styles.arrow} aria-controls={trackId}
-              aria-label={`${direction === "prev" ? "Предыдущая" : "Следующая"} карточка, ${DIFFICULTY[level]}`}
+              aria-label={`${direction === "prev" ? "Предыдущая" : "Следующая"} карточка, ${heading}`}
               aria-disabled={!view[direction]} data-testid={`carousel-${direction}-${level}`}
               onClick={() => { if (view[direction]) scroll(direction); }}>
               <span aria-hidden="true">{direction === "prev" ? "←" : "→"}</span>
@@ -83,25 +86,33 @@ export function ScenarioCarousel({ level, note, items }: { level: ScenarioCard["
           ))}
         </div>
       </div>
-      <ul role="list" aria-label={`Сценарии ${DIFFICULTY[level]}`} className={styles.rail} ref={trackRef} id={trackId}
+      <ul role="list" aria-label={level === "SEARCH" ? heading : `Сценарии ${heading}`} className={styles.rail} ref={trackRef} id={trackId}
         data-testid={trackId} tabIndex={overflow ? 0 : undefined} onScroll={measure} onKeyDown={onKeyDown}>
-        {items.map((s) => <li key={s.id} data-slug={s.slug}><ScenarioTile s={s} inRow /></li>)}
+        {items.map((s) => <li key={s.id} data-slug={s.slug}><ScenarioTile s={s} inRow={level !== "SEARCH"} capacity={capacity} favorite={favorites.includes(s.favoriteId ?? s.id)} onToggleFavorite={onToggleFavorite} /></li>)}
       </ul>
     </section>
   );
 }
 
-export function ScenarioTile({ s, inRow = false }: { s: ScenarioCard; inRow?: boolean }) {
+export function ScenarioTile({ s, inRow = false, capacity, favorite = false, onToggleFavorite }: { s: ScenarioCard; inRow?: boolean; capacity?: CatalogCapacity | null; favorite?: boolean; onToggleFavorite?: (id: string) => void }) {
+  const params = useSearchParams();
+  const returnTo = safeCatalogReturnTo(params ? `/scenarios?${params.toString()}` : null);
+  const hrefFor = (slug: string) => {
+    const href = `/scenarios/${slug}`;
+    return returnTo ? `${href}?returnTo=${encodeURIComponent(returnTo)}` : href;
+  };
+  const options = s.options ?? [{ id: s.id, slug: s.slug, title: s.title, summary: s.summary, tags: s.tags, format: s.tags.includes("tutorial") ? "tutorial" as const : "regular" as const, durationMin: s.durationMin, progress: s.progress, grafana: Boolean(s.grafana) }];
   return (
     <article className={`${styles.card} ${scenarioCover(s.tags, s.kind)}`} data-testid={`scenario-${s.slug}`}>
       <div className={styles.cover} aria-hidden="true" />
+      {onToggleFavorite && <button type="button" className="btn absolute right-3 top-3 z-10" aria-label={`${favorite ? "Убрать из" : "Добавить в"} избранное: ${s.title}`} aria-pressed={favorite} onClick={() => onToggleFavorite(s.favoriteId ?? s.id)}>{favorite ? "★" : "☆"}</button>}
       <p className="scenario-meta">
         <span>{KIND[s.kind]}</span><span aria-hidden="true">·</span>
         <span><span aria-hidden="true">≈</span><span className="sr-only">На решение около </span>{s.durationMin} мин</span>
         {!inRow && <><span aria-hidden="true">·</span><span>{DIFFICULTY[s.difficulty]}</span></>}
       </p>
       <h3>
-        <Link href={`/scenarios/${s.slug}`} className={styles.details} data-testid="scenario-details" onNavigate={inRow ? () => {
+        <Link href={hrefFor(s.slug)} className={styles.details} data-testid="scenario-details" onNavigate={inRow ? () => {
           window.history.replaceState({ ...window.history.state, womCatalogCard: s.slug }, "");
         } : undefined}>{s.title}</Link>
       </h3>
@@ -112,11 +123,20 @@ export function ScenarioTile({ s, inRow = false }: { s: ScenarioCard; inRow?: bo
         </p>
       )}
       {s.startupSec != null && s.startupSec >= 90 && <p className={styles.source}>Подъём стенда ~{Math.round(s.startupSec / 60)} мин</p>}
+      <nav className={styles.variants} aria-label={`Варианты сценария «${s.title}»`}>
+        {options.map((option) => <Link key={option.slug} href={hrefFor(option.slug)} className={styles.variant} data-testid={`scenario-option-${option.slug}`}>
+          {option.format === "tutorial" ? "Учебная версия" : "Обычная версия"}
+          {option.progress ? <ProgressBadge progress={option.progress} /> : <span className={styles.untried}>Не пробовал</span>}
+        </Link>)}
+      </nav>
+      {options.some((option) => option.grafana) && capacity?.grafana && <p className={styles.source} data-testid={`grafana-capacity-${s.slug}`}>
+        {capacity.all.active >= capacity.all.max || (s.kind === "kubernetes" && capacity.kubernetes.active >= capacity.kubernetes.max) || (capacity.grafana.max !== null && capacity.grafana.active >= capacity.grafana.max)
+          ? "Слоты стенда с Grafana сейчас заняты. Обнови каталог перед запуском."
+          : capacity.grafana.max === null ? "Grafana доступна" : `Grafana доступна · свободно ${capacity.grafana.max - capacity.grafana.active}`}
+      </p>}
       <div className={styles.tags}>
-        {s.tags.includes("tutorial") && <span>Учебный</span>}
         {[...new Set(s.tags)].filter((t) => t !== "tutorial").map((t) => <span key={t}>#{t}</span>)}
       </div>
-      {s.progress && <div><ProgressBadge progress={s.progress} /></div>}
     </article>
   );
 }

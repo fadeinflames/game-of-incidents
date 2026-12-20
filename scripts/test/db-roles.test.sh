@@ -49,6 +49,7 @@ assert_contains "the role name is passed as a psql variable" "$args" "web_role=w
 assert_not_contains "the password is not on the command line" "$args" "0123456789abcdef0123"
 assert_contains "the password is set by the first line of the stdin" "$(head -n 1 "$TMP/docker-stdin")" "\set web_password '0123456789abcdef0123'"
 assert_contains "the SQL file follows on the stdin" "$(cat "$TMP/docker-stdin")" 'GRANT INSERT, UPDATE, DELETE ON "User", "Session", "Scenario", "ScenarioSubmission"'
+assert_contains "web can append warm-up answers" "$(cat "$TMP/docker-stdin")" 'GRANT INSERT ON "WarmupAttempt" TO :"web_role";'
 sql=$(cat "$TMP/docker-stdin")
 assert_not_contains "web never gets a write grant on TrainingSession" "$sql" 'DELETE ON "TrainingSession"'
 assert_contains "the role is created without superuser" "$sql" "NOSUPERUSER"

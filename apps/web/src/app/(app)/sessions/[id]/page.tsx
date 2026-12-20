@@ -14,8 +14,14 @@ import { parseEnvironment, parseHints } from "../../scenario-json";
 
 export const metadata: Metadata = { title: "Сессия" };
 
-// the columns the player may see: never the runtime handle (a kubeconfig), the client address or the raw error
+const MATERIAL_SELECT = {
+  title: true, difficulty: true, summary: true, briefMd: true, debriefMd: true, guideMd: true,
+  sourcesJson: true, hintsJson: true, durationMin: true, environmentJson: true,
+} as const;
+
+// Server only. The client receives the projection below, never the material or the runtime handle.
 const SESSION_SELECT = {
+  material: { select: MATERIAL_SELECT },
   id: true,
   scenarioId: true,
   status: true,
@@ -64,29 +70,32 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   }
 
   const finished = FINAL_STATUSES.has(session.status);
-  const [scenario, pinned] = await Promise.all([
+  const [live, pinned] = await Promise.all([
     prisma.scenario.findUnique({
       where: { id: session.scenarioId },
-      select: { slug: true, title: true, isPublished: true, difficulty: true, summary: true, briefMd: true, debriefMd: true, guideMd: true, sourcesJson: true, hintsJson: true, durationMin: true, environmentJson: true },
+      select: { slug: true, isPublished: true, ...MATERIAL_SELECT },
     }),
     // Project just the hints the grader uses. The full snapshot also contains the scripts and manifests.
-    finished ? [] : prisma.$queryRaw<{ hints: unknown }[]>`
+    finished || row.material ? [] : prisma.$queryRaw<{ hints: unknown }[]>`
       SELECT "scenarioSnapshot" -> 'hints' AS hints FROM "TrainingSession"
       WHERE id = ${id} AND "userId" = ${user.id} AND "scenarioSnapshot" -> 'v' = '1'::jsonb
     `,
   ]);
-  if (!scenario) notFound();
+  if (!live) notFound();
+  const scenario = { ...live, ...row.material };
   const observabilityEnabled = isObservabilityScenario(scenario.slug);
-  const timelineRows = finished && observabilityEnabled
+  const eventFilter = { sessionId: id, kind: { in: observabilityEnabled ? ["status", "hint", "check", "incident"] : ["status", "hint", "check"] } };
+  const timelineRows = finished
     ? await prisma.sessionEvent.findMany({
-      where: { sessionId: id, kind: { in: ["status", "hint", "check", "incident"] } },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      take: 99,
+      where: eventFilter,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 100,
       select: { kind: true, payload: true, createdAt: true },
     })
     : [];
-  const timeline = finished && observabilityEnabled
-    ? projectSessionTimeline(timelineRows, session.readyAt, session.finishedAt)
+  const totalEvents = timelineRows.length === 100 ? await prisma.sessionEvent.count({ where: eventFilter }) : timelineRows.length;
+  const timeline = finished
+    ? projectSessionTimeline(timelineRows.reverse(), session.readyAt, session.finishedAt, totalEvents)
     : [];
 
   // T-9: the debrief (reference solution) leaves the server only once the session is over
@@ -108,6 +117,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
     <SessionView
       initial={session}
       scenario={{
+        legacyMaterials: finished && !row.material,
         slug: scenario.slug,
         title: scenario.title,
         isPublished: scenario.isPublished,

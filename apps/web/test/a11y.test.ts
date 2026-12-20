@@ -4,8 +4,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScenariosView, type ScenarioCard } from "@/components/scenarios-view";
-import { CollapsibleDoc, SessionView, StartupProgress, Timers, TtlWarning } from "@/components/session-view";
+import { CollapsibleDoc, SessionView, StartupProgress, Timers, TtlWarning, shouldRefreshOnSessionEnd } from "@/components/session-view";
 import type { PlayerSession } from "@/lib/orchestrator";
+import type { SessionTimelineEntry } from "@/lib/session-timeline";
 
 const SRC = path.resolve(__dirname, "../src");
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => null }));
@@ -54,7 +55,10 @@ const card = (over: Partial<ScenarioCard>): ScenarioCard => ({
 describe("catalogue", () => {
   const html = renderToStaticMarkup(
     createElement(ScenariosView, {
-      scenarios: [card({}), card({ id: "2", slug: "disk-full", title: "Диск заполнен", difficulty: "MIDDLE", kind: "kubernetes", tags: ["nginx", "tutorial"] })],
+      scenarios: [card({ options: [
+        { id: "1", slug: "nginx-502", title: "Nginx отдаёт 502", summary: "Сайт не открывается", tags: ["nginx"], format: "regular", durationMin: 20, progress: null, grafana: false },
+        { id: "3", slug: "nginx-502-tutorial", title: "Nginx отдаёт 502", summary: "Сайт не открывается", tags: ["nginx"], format: "tutorial", durationMin: 20, progress: null, grafana: false },
+      ] }), card({ id: "2", slug: "disk-full", title: "Диск заполнен", difficulty: "MIDDLE", kind: "kubernetes", tags: ["nginx", "tutorial"] })],
       capacity: null,
     }),
   );
@@ -82,7 +86,8 @@ describe("catalogue", () => {
   it("names each scrollable list and keeps one link per incident", () => {
     expect(html).toContain('aria-label="Сценарии Junior"');
     expect(html).toContain('aria-label="Сценарии Middle"');
-    expect(html.match(/href="\/scenarios\/nginx-502"/g)).toHaveLength(1);
+    expect(html.match(/href="\/scenarios\/nginx-502"/g)).toHaveLength(2); // title plus ordinary choice
+    expect(html).toContain('href="/scenarios/nginx-502-tutorial"');
     expect(html).not.toContain('data-testid="carousel-next-JUNIOR"');
   });
 
@@ -132,14 +137,14 @@ const session = (over: Partial<PlayerSession> = {}): PlayerSession => ({
 });
 
 describe("session actions", () => {
-  const render = (status: PlayerSession["status"], isPublished = true) => renderToStaticMarkup(createElement(SessionView, {
-    initial: session({ status }),
+  const render = (status: PlayerSession["status"], isPublished = true, observabilityEnabled = false, timeline: SessionTimelineEntry[] = [], debrief: { preamble: string; sections: { title: string; md: string }[] } | null = null, legacyMaterials = false, telemetry?: PlayerSession["telemetry"]) => renderToStaticMarkup(createElement(SessionView, {
+    initial: session({ status, telemetry }),
     scenario: {
       slug: "case", title: "Сбой", difficulty: "MIDDLE", durationMin: 20, isPublished,
-      brief: { preamble: "Бриф", sections: [] }, reference: null, guide: [],
+      brief: { preamble: "Бриф", sections: [] }, reference: null, guide: [], legacyMaterials,
       hints: [{ level: 1, penalty: 5 }], startup: { kind: "container", expectedSec: 5, note: null },
     },
-    openedHints: {}, debrief: null, sources: [], serverNow: NOW, wsBase: "", contactUrl: null,
+    openedHints: {}, debrief, sources: [], serverNow: NOW, wsBase: "", contactUrl: null, observabilityEnabled, timeline,
   }));
 
   it("does not offer another check or a paid hint when another tab is grading", () => {
@@ -155,6 +160,42 @@ describe("session actions", () => {
     expect(html).not.toContain('data-testid="restart"');
     expect(html).not.toContain('data-testid="check"');
     expect(html).toContain('href="/scenarios"');
+  });
+
+  it("only opens the per-session Grafana for an allowlisted active session", () => {
+    const active = render("RUNNING", true, true);
+    expect(active).toContain('data-testid="open-grafana"');
+    expect(active).toContain('target="_blank"');
+    expect(active).toContain('rel="noopener noreferrer"');
+    expect(active).toContain("/grafana/s1/d/incident/incident?from=now-2h&amp;to=now");
+    expect(render("CHECKING", true, true)).toContain('data-testid="open-grafana"');
+    expect(render("READY", true, true)).not.toContain('data-testid="open-grafana"');
+    expect(render("RUNNING", true, false)).not.toContain('data-testid="open-grafana"');
+  });
+
+  it("shows stale telemetry while running and legacy materials in a finished debrief", () => {
+    const telemetry: NonNullable<PlayerSession["telemetry"]> = { metricsAgeSec: 48, logsAgeSec: 48, lastLogAt: null, metricsError: "metrics_write", logsError: null, consecutiveFailures: 2, historyLost: false, warning: true };
+    expect(render("RUNNING", true, false, [], null, false, telemetry)).toContain('data-testid="telemetry-warning"');
+    expect(render("FINISHED", true, false, [], { preamble: "Разбор", sections: [] }, true)).toContain("Для этой попытки не сохранилась версия задания. Показаны текущие материалы, они могли измениться.");
+    expect(render("RUNNING", true, false, [], null, true)).not.toContain('data-testid="legacy-materials-warning"');
+  });
+
+  it("shows the newly refreshed timeline inside the debrief after the session ends", () => {
+    const html = render("FINISHED", true, false, [
+      { kind: "ready", offsetSeconds: 0, label: "Стенд готов" },
+      { kind: "finished", offsetSeconds: 360, label: "Сессия завершена" },
+    ], { preamble: "Разбор", sections: [] });
+    expect(html).toContain('data-testid="debrief"');
+    expect(html).toContain('data-testid="session-timeline"');
+    expect(html).toContain("Стенд готов");
+    expect(html).toContain("Сессия завершена");
+  });
+
+  it("refreshes the server component payload on the active-to-finished transition without a document reload", () => {
+    expect(shouldRefreshOnSessionEnd("FINISHED", false)).toBe(true);
+    expect(shouldRefreshOnSessionEnd("EXPIRED", false)).toBe(true);
+    expect(shouldRefreshOnSessionEnd("RUNNING", false)).toBe(false);
+    expect(shouldRefreshOnSessionEnd("FINISHED", true)).toBe(false);
   });
 });
 

@@ -7,9 +7,10 @@ import { AuthForm } from "@/components/auth-form";
 import { inactivityNotice } from "@/lib/env";
 
 const count = vi.fn(async (_args: unknown) => 22);
+const navigation = vi.hoisted(() => ({ params: null as URLSearchParams | null }));
 vi.mock("@wom/db", () => ({ Prisma: { AnyNull: Symbol.for("AnyNull") }, prisma: { scenario: { count: (args: unknown) => count(args) } } }));
 vi.mock("@/lib/auth", () => ({ getCurrentUser: async () => null }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }), useSearchParams: () => null }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }), useSearchParams: () => navigation.params }));
 
 const landing = async () => {
   const { default: Home } = await import("@/app/page");
@@ -137,5 +138,69 @@ describe("catalogue copy", () => {
     expect(withTutorial).toContain("Случайный сценарий");
     expect(withTutorial).not.toContain("Сам решууу");
     expect(withTutorial).not.toContain("(нет)");
+  });
+
+  it("keeps both version links and the right progress beside one incident", () => {
+    const html = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [card({
+      options: [
+        { id: "1", slug: "nginx-502", title: "Nginx отдаёт 502", summary: "Сайт не открывается", tags: ["nginx"], format: "regular", durationMin: 20, progress: null, grafana: false },
+        { id: "2", slug: "nginx-502-tutorial", title: "Nginx отдаёт 502", summary: "Учебная версия", tags: ["nginx", "tutorial"], format: "tutorial", durationMin: 20, progress: { state: "solved", score: 90 }, grafana: false },
+      ],
+    })], capacity: null }));
+    expect(html.match(/<h3/g)).toHaveLength(1);
+    expect(html).toContain('href="/scenarios/nginx-502"');
+    expect(html).toContain('href="/scenarios/nginx-502-tutorial"');
+    expect(html).toContain("Обычная версия");
+    expect(html).toContain("Не пробовал");
+    expect(html).toContain('data-testid="progress-solved"');
+  });
+
+  it("reports a full Grafana quota on the matching card and offers a live refresh", () => {
+    const html = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [card({
+      grafana: true,
+      options: [{ id: "1", slug: "nginx-502", title: "Nginx отдаёт 502", summary: "Сайт не открывается", tags: ["nginx"], format: "regular", durationMin: 20, progress: null, grafana: true }],
+    })], capacity: { all: { active: 2, max: 4 }, kubernetes: { active: 0, max: 3 }, grafana: { active: 2, max: 2 } } }));
+    expect(html).toContain("Слоты стенда с Grafana сейчас заняты");
+    expect(html).toContain('data-testid="capacity"');
+    expect(html).toContain("Обновить");
+  });
+
+  it("offers a free Linux stand when the cluster and monitoring slots are full", () => {
+    try {
+      navigation.params = new URLSearchParams("available=1");
+      const scenarios = [
+        card({ id: "1", slug: "monitoring", grafana: true }),
+        card({ id: "2", slug: "cluster", kind: "kubernetes" }),
+        card({ id: "3", slug: "free", kind: "container" }),
+      ];
+      const html = renderToStaticMarkup(createElement(ScenariosView, { scenarios,
+        capacity: { all: { active: 2, max: 4 }, kubernetes: { active: 1, max: 1 }, grafana: { active: 2, max: 2 } } }));
+      expect(html).toContain('data-testid="scenario-free"');
+      expect(html).not.toContain('data-testid="scenario-cluster"');
+      expect(html).not.toContain('data-testid="scenario-monitoring"');
+      expect(html).toContain("available%3D1");
+    } finally { navigation.params = null; }
+  });
+
+  it("routes the card to the eligible or exact-slug version and uses its duration", () => {
+    const pair = card({ options: [
+      { id: "1", slug: "nginx-502", title: "Nginx отдаёт 502", summary: "Обычная", tags: ["nginx", "regular-only"], format: "regular", durationMin: 20, progress: null, grafana: false },
+      { id: "2", slug: "nginx-502-tutorial", title: "Nginx отдаёт 502", summary: "Учебная", tags: ["nginx", "tutorial", "tutorial-only"], format: "tutorial", durationMin: 30, progress: { state: "solved", score: 90 }, grafana: false },
+    ] });
+    try {
+      navigation.params = new URLSearchParams("format=tutorial");
+      const byFilter = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [pair], capacity: null }));
+      expect(byFilter).toContain('href="/scenarios/nginx-502-tutorial?returnTo=');
+      expect(byFilter).toContain(">30 мин<");
+      expect(byFilter).toContain('data-testid="progress-solved"');
+
+      navigation.params = new URLSearchParams("q=nginx-502-tutorial");
+      const bySlug = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [pair], capacity: null }));
+      expect(bySlug).toContain('href="/scenarios/nginx-502-tutorial?returnTo=');
+
+      navigation.params = new URLSearchParams("format=tutorial&q=regular-only");
+      const excludedLabel = renderToStaticMarkup(createElement(ScenariosView, { scenarios: [pair], capacity: null }));
+      expect(excludedLabel).toContain("Сценариев с такими условиями нет");
+    } finally { navigation.params = null; }
   });
 });

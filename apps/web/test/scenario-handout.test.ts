@@ -19,7 +19,7 @@ vi.mock("next/navigation", async (original) => ({
   useRouter: () => ({}),
 }));
 
-async function renderCard(briefMd: string | null) {
+async function renderCard(briefMd: string | null, returnTo?: string | string[]) {
   findScenario.mockImplementation(({ select }) => ({
     id: "orders", slug: "orders", title: "Приём заказов", summary: "Проверка каналов",
     type: "Kubernetes", difficulty: "MIDDLE", durationMin: 20, tags: [], isPublished: true,
@@ -28,7 +28,7 @@ async function renderCard(briefMd: string | null) {
     briefMd: select.briefMd ? briefMd : undefined,
     debriefMd: "Закрытый разбор", solutionScript: "Команда эталонного решения",
   }));
-  return renderToStaticMarkup(await ScenarioPage({ params: Promise.resolve({ slug: "orders" }) }));
+  return renderToStaticMarkup(await ScenarioPage({ params: Promise.resolve({ slug: "orders" }), searchParams: Promise.resolve({ returnTo }) }));
 }
 
 describe("pre-session scenario card", () => {
@@ -45,6 +45,15 @@ describe("pre-session scenario card", () => {
     expect(html).toContain('href="/sessions/last-closed"');
     expect(html).toContain("90 из 100");
     expect(html).not.toContain("Закрытый разбор");
+  });
+
+  it("returns to validated catalogue results while keeping a separate reset link", async () => {
+    const html = await renderCard(null, "/scenarios?q=k8s&format=tutorial&level=JUNIOR&admin=1");
+    expect(html).toContain('data-testid="back-to-results"');
+    expect(html).toContain('href="/scenarios?q=k8s&amp;level=JUNIOR&amp;format=tutorial"');
+    expect(html).toMatch(/<a class="text-muted hover:text-fg" href="\/scenarios">Все сценарии<\/a>/);
+    const unsafe = await renderCard(null, "https://evil.example/scenarios?q=private");
+    expect(unsafe).not.toContain('data-testid="back-to-results"');
   });
 
   it("renders only the handout section with its GFM table before starting a session", async () => {

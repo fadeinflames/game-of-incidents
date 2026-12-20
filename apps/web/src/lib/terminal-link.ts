@@ -80,3 +80,13 @@ export function closeReason(code: number): string {
 export function tokenRefusalIsFinal(status: number): boolean {
   return status === 401 || status === 403 || status === 404 || status === 409;
 }
+
+/** A terminal reconnect is safe only while the existing session is still running. */
+export function sessionCanResume(status: unknown): boolean {
+  return status === "RUNNING" || status === "CHECKING";
+}
+
+/** An async response may only affect the terminal attempt that requested it. */
+export function isCurrentAttempt(requested: number, current: number): boolean {
+  return requested === current;
+}

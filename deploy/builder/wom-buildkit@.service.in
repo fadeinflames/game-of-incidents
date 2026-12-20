@@ -1,0 +1,18 @@
+[Unit]
+Description=WOM BuildKit client transport
+[Service]
+User=wom-relay
+Environment=WORKER_IP=${WORKER_IP}
+ExecStart=/usr/local/libexec/wom-relay
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=17min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/wom-relay
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=${WORKER_IP}

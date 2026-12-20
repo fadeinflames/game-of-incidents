@@ -1,4 +1,5 @@
 import type { SessionStatus } from "@wom/db";
+import { normalizeCatalogText } from "./catalog-filters";
 import { ACTIVE_SESSION_STATUSES } from "./labels";
 
 export const HISTORY_PAGE_SIZE = 30;
@@ -30,10 +31,24 @@ export function parseHistoryParams(params: HistorySearchParams) {
   return { q, outcome, cursor, direction };
 }
 
-export function historyWhere(userId: string, q: string, outcome: HistoryOutcome) {
+export type HistoryTitle = { scenarioId: string; materialId: string | null; title: string };
+
+// Match each distinct edition once, before both the count and the cursor query. Never reinterpret LIKE metacharacters.
+export function historyWhere(userId: string, q: string, outcome: HistoryOutcome, titles: HistoryTitle[]) {
+  const normalize = /[%_\\]/.test(q)
+    ? (value: string) => value.toLocaleLowerCase("ru").replaceAll("ё", "е")
+    : normalizeCatalogText;
+  const words = normalize(q).split(/\s+/).filter(Boolean);
+  const matches = titles.filter(({ title }) => {
+    const text = normalize(title);
+    return words.length ? words.every(word => text.includes(word)) : title.includes(q);
+  });
   return {
     userId,
-    ...(q ? { scenario: { title: { contains: q, mode: "insensitive" as const } } } : {}),
+    ...(q ? { AND: [{ OR: [
+      { materialId: { in: matches.flatMap(t => t.materialId ? [t.materialId] : []) } },
+      { materialId: null, scenarioId: { in: matches.filter(t => !t.materialId).map(t => t.scenarioId) } },
+    ] }] } : {}),
     ...(outcome === "all" ? {} : { status: { in: STATUS_BY_OUTCOME[outcome] } }),
   };
 }

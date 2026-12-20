@@ -9,13 +9,13 @@ import { IMAGE_REF_RE, isImmutableMount, MAX_TEXT_CHARS } from "./schema";
 export type LintIssue = { level: "error" | "warning"; rule: string; message: string };
 
 const PACKAGE_MANAGERS = ["apt-get", "apt ", "dpkg", "apk ", "yum ", "dnf ", "pip ", "pip3 "];
-/** the moderation build runs on the production daemon: a scenario image may only start from these (extend deliberately) */
+/** All moderation builders enforce the same base image allowlist. Extend deliberately. */
 export const ALLOWED_BASE_IMAGES = ["debian:bookworm-slim", "python:3.12-alpine", "alpine:3.22", "alpine:3.20"];
 
 /** registries a scenario may load images from into a cluster; Docker Hub is spelled without a host */
 export const ALLOWED_REGISTRIES = ["docker.io", "registry.k8s.io", "quay.io", "ghcr.io"];
 /** the break script of a live scenario has to fit into what the grader environment gives it */
-export const BREAK_BUDGET_SEC = 240;
+export const BREAK_BUDGET_SEC = 300;
 const MEMORY_WARN_MB = 1024;
 const MEMORY_MAX_MB = 2048;
 /** the manifests of one scenario, all files together (cert-manager's release manifest alone is about 1 MB) */

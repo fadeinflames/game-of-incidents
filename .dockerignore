@@ -4,6 +4,7 @@
 # dependencies and build output (the images run their own `npm ci` / `next build`)
 **/node_modules
 **/.next
+.cache
 **/dist
 **/coverage
 **/*.tsbuildinfo
@@ -29,6 +30,7 @@ NOTICE
 # tests and test tooling (the images do not run them)
 apps/*/test
 apps/*/e2e
+apps/*/playwright*.config.ts
 services/*/test
 packages/*/test
 scripts/test

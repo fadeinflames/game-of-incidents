@@ -1,9 +1,9 @@
 # wom-tools: the on-call engineer's terminal for kubernetes scenarios (ADR-0008) and the runner for their scripts.
-# kubectl + the usual shell tools; user `oncall` with sudo (sudo affects this container only, never the cluster nodes).
+# kubectl, k9s and shell tools for the oncall user.
 FROM alpine:3.22
 # kubectl stays within one minor of the cluster (kind node v1.37); the sha256 is read from the release server and checked
 ARG KUBECTL_VERSION=v1.37.1
-RUN apk add --no-cache bash bash-completion curl jq less vim nano sudo coreutils procps iproute2 bind-tools ca-certificates \
+RUN apk add --no-cache bash bash-completion curl jq k9s less vim nano sudo coreutils procps iproute2 bind-tools ca-certificates \
  && arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" \
  && url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
  && curl -fsSL -o /usr/local/bin/kubectl "$url" \

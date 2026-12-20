@@ -12,6 +12,7 @@ import {
   historyPageHref,
   historyPageWhere,
   historyWhere,
+  type HistoryTitle,
   parseHistoryParams,
 } from "@/lib/history-query";
 
@@ -47,7 +48,13 @@ export const metadata: Metadata = { title: "История тренировок"
 export default async function HistoryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireUser();
   const filters = parseHistoryParams(await searchParams);
-  const filterWhere = historyWhere(user.id, filters.q, filters.outcome);
+  const titles = filters.q ? await prisma.$queryRaw<HistoryTitle[]>`
+    SELECT t."scenarioId", t."materialId", COALESCE(m.title, s.title) AS title
+    FROM (SELECT DISTINCT "scenarioId", "materialId" FROM "TrainingSession" WHERE "userId" = ${user.id}) t
+    JOIN "Scenario" s ON s.id = t."scenarioId"
+    LEFT JOIN "ScenarioMaterial" m ON m.id = t."materialId"
+  ` : [];
+  const filterWhere = historyWhere(user.id, filters.q, filters.outcome, titles);
   const baseWhere = historyPageWhere(filterWhere, filters.cursor, filters.direction);
 
   const [totalSessions, solvedScenarios, solvedWithoutHints, matchingSessions, rows] = await Promise.all([
@@ -75,6 +82,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         checkAttempts: true,
         score: true,
         scenario: { select: { title: true, slug: true, isPublished: true } },
+        material: { select: { title: true } },
       },
     }),
   ]);
@@ -165,7 +173,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-xs text-muted">{formatDateTime(session.createdAt)}</p>
-                        <Link className="mt-1 block font-semibold" href={`/sessions/${session.id}`}>{session.scenario.title}</Link>
+                        <Link className="mt-1 block font-semibold" href={`/sessions/${session.id}`}>{session.material?.title ?? session.scenario.title}</Link>
                       </div>
                       <Badge tone={SESSION_TONE[session.status]}>{SESSION_STATUS[session.status]}</Badge>
                     </div>
@@ -202,7 +210,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
                     return (
                       <tr key={session.id}>
                         <td className="whitespace-nowrap">{formatDateTime(session.createdAt)}</td>
-                        <td><Link href={`/sessions/${session.id}`}>{session.scenario.title}</Link></td>
+                        <td><Link href={`/sessions/${session.id}`}>{session.material?.title ?? session.scenario.title}</Link></td>
                         <td><Badge tone={SESSION_TONE[session.status]}>{SESSION_STATUS[session.status]}</Badge></td>
                         <td className="whitespace-nowrap">{duration(session.readyAt, session.finishedAt, session.status)}</td>
                         <td>{session.hintsUsed.length}</td>

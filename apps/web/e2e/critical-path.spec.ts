@@ -28,6 +28,13 @@ const ORCH = process.env.E2E_ORCHESTRATOR_URL ?? (LOCAL ? "http://127.0.0.1:3080
 
 const ACTIVE_ROW = /идёт|поднимается|в очереди/;
 
+async function openFilters(page: Page) {
+  const toggle = page.getByTestId("catalog-filters-toggle");
+  await expect(toggle).toBeVisible();
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 async function loginAs(page: Page, name: string, password: string) {
   await page.goto("/login");
   await expect(page.locator("form[data-hydrated='true']")).toBeVisible(); // wait for React before submitting
@@ -101,9 +108,16 @@ function scenarioZip(slug: string): Buffer {
 
 async function upload(page: Page, slug: string) {
   await page.goto("/author");
-  await page.setInputFiles("#archive", { name: `${slug}.zip`, mimeType: "application/zip", buffer: scenarioZip(slug) });
-  await page.getByTestId("submission-submit").click();
+  const submit = page.getByTestId("submission-submit");
+  await expect(submit).toBeHidden();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByLabel("Выбрать ZIP-архив").click();
+  await (await chooser).setFiles({ name: `${slug}.zip`, mimeType: "application/zip", buffer: scenarioZip(slug) });
+  await expect(page.getByTestId("submission-form").getByText(`${slug}.zip`, { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Заменить")).toBeVisible();
+  await submit.click();
   await expect(page.getByRole("status").filter({ hasText: "формат в порядке" })).toBeVisible();
+  await expect(submit).toBeHidden();
   await expect(page.getByTestId(`submission-${slug}`).first().getByTestId("submission-status")).toHaveText("ждёт проверки");
 }
 
@@ -483,6 +497,7 @@ test.describe("player", () => {
 
   test("the catalogue has a heading, named filter groups and cards in lists", async ({ page }) => {
     await page.goto("/scenarios");
+    await openFilters(page);
     await expect(page.getByRole("heading", { level: 1, name: "Сценарии" })).toBeVisible();
     await expect(page.getByRole("group", { name: "Уровень" })).toBeVisible();
     await expect(page.getByRole("list").first().getByRole("listitem").first()).toBeVisible();
@@ -504,11 +519,12 @@ test.describe("player", () => {
     await expect(nginx).toBeVisible();
     await expect(page.getByTestId("scenario-disk-full")).toHaveCount(0);
     await nginx.getByTestId("scenario-details").click();
-    await expect(page).toHaveURL(/\/scenarios\/nginx-502-upstream$/);
-    await page.goBack();
+    await expect(page).toHaveURL(/\/scenarios\/nginx-502-upstream\?returnTo=/);
+    await page.getByTestId("back-to-results").click();
     await expect(search).toHaveValue("ОТДАЕТ  #nginx");
     await page.reload();
     await expect(search).toHaveValue("ОТДАЕТ  #nginx");
+    await openFilters(page);
     await page.getByRole("button", { name: "Kubernetes", exact: true }).click();
     await expect(nginx).toHaveCount(0);
     await search.fill("заведомонетсовпадений");
@@ -524,6 +540,7 @@ test.describe("player", () => {
     await page.goto("/scenarios");
     const tab = page.getByTestId("origin-postmortem");
     test.skip((await tab.count()) === 0, "this catalogue has no postmortem scenario");
+    await openFilters(page);
     await expect(page.getByRole("group", { name: "Происхождение" })).toBeVisible();
     await expect(page.getByTestId("origin-all")).toHaveAttribute("aria-pressed", "true");
     // the seeded nginx case is authored: it leaves the list on the postmortem tab and comes back on the authored one

@@ -57,10 +57,12 @@
 .searchRow label { min-width: 0; }
 .searchRow label:only-child { grid-column: 1 / -1; }
 .searchRow input { min-height: 2.75rem; }
-.filterToggle { display: none; }
-.filterOptions { display: contents; }
+.filterToggle { display: block; min-height: 2.5rem; padding-inline: .75rem; border-radius: .375rem; border: 1px solid var(--border-strong); font-size: .875rem; }
+.filterToggle[aria-expanded="true"] { border-color: var(--accent); }
+.filterOptions { display: grid; grid-column: 1 / -1; gap: .75rem; }
+.filterOptions[data-open="false"] { display: none; }
 .filterOptions > * { grid-column: 1 / -1; }
-.filterOptions > .origin { grid-column: 2; grid-row: 1; }
+.filterOptions > .origin { grid-column: 1 / -1; }
 .compactFilters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 .compactFilters label { display: grid; min-width: 11rem; gap: .25rem; color: var(--muted); font-size: .75rem; }
 .compactFilters select { min-height: 2.25rem; padding-block: .375rem; font-size: .8125rem; }
@@ -172,14 +174,14 @@
 }
 
 .source { color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+.variants { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: .375rem; }
+.variant { min-height: 2.25rem; display: inline-flex; align-items: center; gap: .625rem; padding: .375rem .625rem; border: 1px solid var(--border-strong); border-radius: .375rem; color: var(--text); font-size: .8125rem; line-height: 1.3; text-decoration: none; }
+.untried { padding-inline-start: .625rem; border-inline-start: 1px solid var(--border-strong); color: var(--muted); font-size: .75rem; }
+.variant:hover { background: var(--panel-2); border-color: var(--accent); }
 .tags:empty { display: none; }
 
 @media (max-width: 900px) {
   .rail { grid-auto-columns: calc((100% - var(--gap)) / 2); }
-}
-
-@media (min-width: 601px) {
-  .searchRow:not(:has(.origin)) label { grid-column: 1 / -1; }
 }
 
 @media (max-width: 600px) {
@@ -188,10 +190,8 @@
   .mode { min-height: 2.25rem; }
   .filters { padding-block: .75rem; }
   .searchRow { gap: .75rem .5rem; }
-  .filterToggle { display: block; min-height: 2.75rem; padding-inline: .75rem; border-radius: .375rem; border: 1px solid var(--border-strong); font-size: .875rem; }
-  .filterToggle[aria-expanded="true"] { border-color: var(--accent); }
-  .filterOptions { grid-column: 1 / -1; display: grid; gap: .75rem; }
-  .filterOptions[data-open="false"] { display: none; }
+  .filterToggle { min-height: 2.75rem; }
+  .filterOptions { grid-column: 1 / -1; }
   .filterOptions > .origin { grid-column: 1; grid-row: auto; }
   .filters:has(.filterToggle[aria-expanded="false"]) .capacity { display: none; }
   .capacity { margin-inline-start: 0; }

@@ -415,6 +415,15 @@ describe("KubernetesRuntimeProvider.runScript", () => {
     expect(fake.docker.runScript).toHaveBeenCalledWith(expect.anything(), expect.any(String), { user: "root", timeoutMs: 5_000, signal: undefined });
   });
 
+  it.each([
+    ["wom-k8s-test-demo", "cli"],
+    ["wom-k8s-submission-sub1", "submission"],
+  ])("preserves %s ownership on its disposable runner", async (clusterName, owner) => {
+    const { provider, fake } = kubernetes();
+    await provider.runScript({ ...handle, clusterName }, "true", { user: "root", timeoutMs: 1000 });
+    expect(fake.created[0]?.labels[OWNER_LABEL]).toBe(owner);
+  });
+
   it("the runner is removed (not its network) even when the script cannot be run", async () => {
     const { provider, fake } = kubernetes();
     fake.docker.runScript.mockRejectedValue(new Error("daemon went away"));
@@ -454,25 +463,29 @@ describe("KubernetesRuntimeProvider.status", () => {
 });
 
 describe("KubernetesRuntimeProvider.list", () => {
-  it("lists the tools containers and the clusters that have none, telling the command-line ones apart", async () => {
+  it("lists tools, disposable runners, and clusters without tools, telling command-line clusters apart", async () => {
     const { provider, fake, setClusters } = kubernetes();
     const tools = { handle: { provider: "docker", containerId: "ctr-tools", networkId: "net-k" }, sessionId: "abc", createdAt: new Date(5000), labels: { [ROLE_LABEL]: "tools", [PROVIDER_LABEL]: "kubernetes" } };
     const runner = { handle: { provider: "docker", containerId: "ctr-runner", networkId: "net-k" }, sessionId: "abc", createdAt: new Date(6000), labels: { [ROLE_LABEL]: "runner", [PROVIDER_LABEL]: "kubernetes" } };
-    fake.docker.listContainers.mockResolvedValue([tools, runner]);
+    const orphanRunner = { handle: { provider: "docker", containerId: "ctr-runner-orphan", networkId: "net-crashed" }, sessionId: "crashed", createdAt: new Date(7000), labels: { [ROLE_LABEL]: "runner", [PROVIDER_LABEL]: "kubernetes" } };
+    fake.docker.listContainers.mockResolvedValue([tools, runner, orphanRunner]);
     fake.docker.docker.listContainers.mockResolvedValue([
       { Id: "n1", Created: 1000, Labels: { "io.x-k8s.kind.cluster": "wom-k8s-crashed" } },
       { Id: "n2", Created: 900, Labels: { "io.x-k8s.kind.cluster": "wom-k8s-crashed" } },
     ]);
-    setClusters(["wom-k8s-abc", "wom-k8s-crashed", "wom-k8s-test-demo", "kind", "wom-k8s-run-demo"]);
+    setClusters(["wom-k8s-abc", "wom-k8s-crashed", "wom-k8s-test-demo", "kind", "wom-k8s-run-demo", "wom-k8s-submission-sub2"]);
 
     const out = await provider.list();
 
     expect(fake.docker.listContainers).toHaveBeenCalledWith([`${PROVIDER_LABEL}=kubernetes`]);
-    expect(out.map((s) => s.sessionId)).toEqual(["abc", "crashed", "test-demo", "run-demo"]); // the runner and a foreign cluster are not listed
+    expect(out.map((s) => s.sessionId)).toEqual(["abc", "abc", "crashed", "crashed", "test-demo", "run-demo", "submission-sub2"]);
+    expect(out[1]).toMatchObject({ handle: { provider: "docker", containerId: "ctr-runner", ownsNetwork: false }, labels: { [ROLE_LABEL]: "runner" } });
+    expect(out[2]).toMatchObject({ handle: { provider: "docker", containerId: "ctr-runner-orphan", ownsNetwork: false } });
     expect(out[0]!.handle).toMatchObject({ provider: "kubernetes", containerId: "ctr-tools", clusterName: "wom-k8s-abc", ownsNetwork: true });
-    expect(out[1]).toMatchObject({ handle: { containerId: "", clusterName: "wom-k8s-crashed", networkId: "wom-k8s-crashed" }, createdAt: new Date(900_000), labels: { [OWNER_LABEL]: "orchestrator" } });
-    expect(out[2]!.labels[OWNER_LABEL]).toBe("cli");
-    expect(out[3]!.labels[OWNER_LABEL]).toBe("cli");
+    expect(out[3]).toMatchObject({ handle: { containerId: "", clusterName: "wom-k8s-crashed", networkId: "wom-k8s-crashed" }, createdAt: new Date(900_000), labels: { [OWNER_LABEL]: "orchestrator" } });
+    expect(out[4]!.labels[OWNER_LABEL]).toBe("cli");
+    expect(out[5]!.labels[OWNER_LABEL]).toBe("cli");
+    expect(out[6]!.labels[OWNER_LABEL]).toBe("submission");
   });
 });
 

@@ -5,7 +5,9 @@ import { SessionStatus } from "@wom/db";
 import type { KubernetesState } from "@wom/runtime";
 
 /** why /health says ok:false; the names are stable, an alert can match on them */
-export type DegradedReason = "docker-down" | "reconciler-stale" | "failed-sessions-burst" | "kubernetes-unavailable" | "health-checks-unavailable";
+export type DegradedReason = "docker-down" | "reconciler-stale" | "failed-sessions-burst" | "kubernetes-unavailable" | "telemetry-stale" | "health-checks-unavailable";
+
+export type TelemetryHealth = { activeSessions: number; staleMetrics: number; staleLogs: number; failures: number; historyLost: number; degradedSessions: number };
 
 export type HealthChecks = {
   /** the sandbox daemon answered a ping within the timeout */
@@ -22,6 +24,7 @@ export type HealthChecks = {
   startupP95Ms: number | null;
   /** what is wrong right now; empty = healthy. GET /health turns a non-empty list into ok:false (still HTTP 200) */
   degraded: DegradedReason[];
+  telemetry?: TelemetryHealth;
 };
 
 export type DegradedThresholds = {
@@ -42,6 +45,7 @@ export type HealthProbeDeps = {
   cacheMs?: number;
   dockerTimeoutMs?: number;
   thresholds: DegradedThresholds;
+  telemetryState?: () => TelemetryHealth;
 };
 
 const STARTUP_WINDOW_MS = 3 * 60 * 60_000;
@@ -114,7 +118,10 @@ export function createHealthProbe(deps: HealthProbeDeps): () => Promise<HealthCh
     const last = deps.lastReconcileAt();
     const t = now().getTime();
     const kubernetes = deps.kubernetesState?.();
+    const telemetry = deps.telemetryState?.();
     const checks = { docker, ...(kubernetes ? { kubernetes } : {}), lastReconcileAgoSec: last ? Math.max(0, Math.round((t - last.getTime()) / 1000)) : null, ...db };
-    return { ...checks, degraded: degradedReasons(checks, deps.thresholds, Math.round((t - startedAt) / 1000)) };
+    const degraded = degradedReasons(checks, deps.thresholds, Math.round((t - startedAt) / 1000));
+    if (telemetry?.degradedSessions) degraded.push("telemetry-stale");
+    return { ...checks, ...(telemetry ? { telemetry } : {}), degraded };
   };
 }

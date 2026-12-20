@@ -46,7 +46,7 @@ function seriesKey(labels: Labels) {
 
 // The first live scrape includes startup traffic already represented in the prelude.
 // Preserve deltas, including resets, instead of counting that traffic twice.
-type Counter = { value: number; raw?: number };
+export type Counter = { value: number; raw?: number };
 export function counterBases(history: History) {
   const bases = new Map<string, Counter>();
   for (const series of history.series) {
@@ -65,6 +65,56 @@ export function joinCounters(batch: Batch, counters: Map<string, Counter>) {
     const value = prior.value + delta;
     series.values[0] = value;
     counters.set(key, { value, raw });
+  }
+}
+
+/** Counter checkpoints are written into the attempt's private metrics store, which is deleted with the stack. */
+export function counterCheckpoint(counters: Map<string, Counter>, now: number, lastLogsSuccessAt: number | null): Batch {
+  const metrics: Batch["metrics"] = [];
+  for (const [key, counter] of counters) {
+    if (counter.raw === undefined) continue;
+    const labels = { __name__: "wom_internal_counter_checkpoint", series_key: Buffer.from(key).toString("base64url") };
+    metrics.push({ metric: { ...labels, state: "raw" }, values: [counter.raw], timestamps: [now] });
+    metrics.push({ metric: { ...labels, state: "value" }, values: [counter.value], timestamps: [now] });
+  }
+  metrics.push({ metric: { __name__: "wom_internal_telemetry_checkpoint", stream: "metrics" }, values: [now], timestamps: [now] });
+  if (lastLogsSuccessAt !== null)
+    metrics.push({ metric: { __name__: "wom_internal_telemetry_checkpoint", stream: "logs" }, values: [lastLogsSuccessAt], timestamps: [now] });
+  return { metrics, logs: [] };
+}
+
+export function restoreCounterCheckpoint(items: unknown[], target: Map<string, Counter>) {
+  const states = new Map<string, Partial<Counter>>();
+  let metricsLastSuccessAt: number | null = null;
+  let logsLastSuccessAt: number | null = null;
+  for (const item of items) {
+    const metric = (item as { metric?: Record<string, unknown> })?.metric;
+    const rawValue = (item as { value?: unknown })?.value;
+    const value = Array.isArray(rawValue) ? Number(rawValue[1]) : Number(rawValue);
+    if (!Number.isFinite(value)) continue;
+    if (metric?.__name__ === "wom_internal_telemetry_checkpoint") {
+      if (metric.stream === "metrics") metricsLastSuccessAt = value;
+      else if (metric.stream === "logs") logsLastSuccessAt = value;
+      continue;
+    }
+    if (metric?.__name__ !== "wom_internal_counter_checkpoint" || typeof metric.series_key !== "string") continue;
+    let key: string;
+    try { key = Buffer.from(metric.series_key, "base64url").toString("utf8"); JSON.parse(key); } catch { continue; }
+    const state = states.get(key) ?? {};
+    if (metric.state === "raw") state.raw = value;
+    else if (metric.state === "value") state.value = value;
+    states.set(key, state);
+  }
+  for (const [key, state] of states) if (state.raw !== undefined && state.value !== undefined) target.set(key, { raw: state.raw, value: state.value });
+  return { metricsLastSuccessAt, logsLastSuccessAt };
+}
+
+export type TelemetryStage = "probe" | "metrics" | "logs";
+export class TelemetryWriteError extends Error {
+  constructor(readonly stage: "metrics" | "logs", readonly status?: number, cause?: unknown) {
+    super(`${stage} telemetry write failed${status ? ` (${status})` : ""}`);
+    this.name = "TelemetryWriteError";
+    if (cause !== undefined) this.cause = cause;
   }
 }
 
@@ -173,20 +223,27 @@ export function probeBatch(stdout: string, now: number, seen: Map<string, number
   return batch;
 }
 
-export async function writeBatch(batch: Batch, endpoints: { metrics: string; logs: string }, signal: AbortSignal) {
-  async function send(url: string, body: string) {
-    const r = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      redirect: "error",
-    });
+export async function writeBatch(batch: Batch, endpoints: { metrics: string; logs: string }, signal: AbortSignal, onSuccess?: (stage: "metrics" | "logs") => void) {
+  async function send(url: string, body: string, stage: "metrics" | "logs") {
+    let r: Response;
+    try {
+      r = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        redirect: "error",
+      });
+    } catch (error) {
+      throw new TelemetryWriteError(stage, undefined, error);
+    }
     await r.body?.cancel();
-    if (!r.ok) throw new Error(`Telemetry import failed (${r.status})`);
+    if (!r.ok) throw new TelemetryWriteError(stage, r.status);
+    onSuccess?.(stage);
   }
   if (batch.metrics.length)
-    await send(endpoints.metrics + "/api/v1/import", batch.metrics.map((x) => JSON.stringify(x)).join("\n") + "\n");
+    await send(endpoints.metrics + "/api/v1/import", batch.metrics.map((x) => JSON.stringify(x)).join("\n") + "\n", "metrics");
+  else onSuccess?.("metrics");
   const groups = new Map<string, string[][]>();
   for (const { source, line, ts } of batch.logs.sort((a, b) => a.ts - b.ts)) {
     const entries = groups.get(source) ?? [];
@@ -199,5 +256,6 @@ export async function writeBatch(batch: Batch, endpoints: { metrics: string; log
       JSON.stringify({
         streams: Array.from(groups, ([source, values]) => ({ stream: { source, service_name: source }, values })),
       }),
+      "logs",
     );
 }

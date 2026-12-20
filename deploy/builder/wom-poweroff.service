@@ -1,0 +1,9 @@
+[Unit]
+Description=Power off the dedicated build worker when inactive
+After=systemd-tmpfiles-setup.service
+[Service]
+ExecStart=/usr/local/libexec/wom-poweroff
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

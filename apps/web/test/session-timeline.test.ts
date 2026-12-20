@@ -44,11 +44,15 @@ describe("session timeline projection", () => {
   it("caps the timeline at 100 entries including completion", () => {
     const events = Array.from({ length: 150 }, (_, index) => ({
       kind: "check",
-      payload: { passed: index % 2 === 0 },
+      payload: { passed: index === 149 },
       createdAt: new Date(start.getTime() + index * 1_000),
     }));
     const result = projectSessionTimeline(events, start, new Date(start.getTime() + 150_000));
     expect(result).toHaveLength(100);
+    expect(result[0].kind).toBe("ready");
+    expect(result[1]).toMatchObject({ kind: "gap", label: expect.stringContaining("53") });
+    expect(result.at(-2)).toEqual({ kind: "check", offsetSeconds: 149, label: "Проверка пройдена" });
+    expect(projectSessionTimeline(events.slice(-100), start, new Date(start.getTime() + 150_000), 150)).toEqual(result);
     expect(result.at(-1)).toEqual({ kind: "finished", offsetSeconds: 150, label: "Сессия завершена" });
   });
 

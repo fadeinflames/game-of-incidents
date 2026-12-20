@@ -24,6 +24,16 @@ describe("runWithLogTail (submission image build)", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
   });
 
+  it("stops a build child when the author run is cancelled", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const run = runWithLogTail(node, ["-e", "setTimeout(() => {}, 60000)"], { timeoutMs: 60_000, tailBytes: 1024, signal: controller.signal });
+    setTimeout(() => controller.abort(new Error("cancelled")), 100);
+    const result = await run;
+    expect(result.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
   it("rejects when the command cannot be started", async () => {
     await expect(runWithLogTail("wom-no-such-binary", [], { timeoutMs: 1000, tailBytes: 1024 })).rejects.toThrow();
   });

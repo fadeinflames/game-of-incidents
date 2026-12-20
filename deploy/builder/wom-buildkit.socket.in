@@ -1,0 +1,14 @@
+[Unit]
+Description=BuildKit remote endpoint for the WOM orchestrator
+Before=user@${WOM_UID}.service
+[Socket]
+ListenStream=/var/lib/wom-endpoint/buildkitd.sock
+Accept=yes
+SocketUser=wom
+SocketMode=0600
+DirectoryMode=0755
+MaxConnections=24
+TriggerLimitIntervalSec=0
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

@@ -3,6 +3,17 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  async headers() {
+    return [
+      { source: "/sw.js", headers: [
+        { key: "Cache-Control", value: "no-cache, must-revalidate" },
+        { key: "Service-Worker-Allowed", value: "/" },
+        { key: "Content-Security-Policy", value: "default-src 'self'; object-src 'none'; base-uri 'none'" },
+      ] },
+      ...["/api/:path*", "/grafana/:path*", "/sessions/:path*", "/history", "/scenarios/:path*", "/admin/:path*", "/author"]
+        .map((source) => ({ source, headers: [{ key: "Cache-Control", value: "private, no-store" }] })),
+    ];
+  },
   // @wom/db is TypeScript source inside the workspace
   transpilePackages: ["@wom/db", "@wom/scenario", "@wom/runtime"],
   serverExternalPackages: ["@prisma/client", "bcryptjs"],

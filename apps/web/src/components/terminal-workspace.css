@@ -1,0 +1,29 @@
+[data-terminal-workspace] .xterm-selection div {
+  background: color-mix(in srgb, var(--accent) 45%, transparent) !important;
+}
+
+[data-terminal-workspace] textarea {
+  -webkit-text-size-adjust: 100%;
+}
+
+[data-terminal-work-mode="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  min-height: 0;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+[data-terminal-workspace] [data-testid="terminal-new-output"] {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+@media (max-width: 1023px) {
+  [data-terminal-workspace] .xterm-viewport {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}

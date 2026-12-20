@@ -1,9 +1,10 @@
 // Reconciler (ADR-0003): runs at startup and every N seconds; makes DB state and runtime state agree.
 import type { PrismaClient } from "@wom/db";
-import { SessionStatus } from "@wom/db";
+import { SessionStatus, SubmissionStatus } from "@wom/db";
 import { logger } from "./logger";
 import { CLI_SANDBOX_MAX_AGE_MS, OWNER_LABEL, type ListedSandbox, type RuntimeExtras, type RuntimeProvider, type SandboxHandle } from "@wom/runtime";
 import { mapLimit } from "./concurrency";
+import { submissionSessionId } from "./submission-attempt";
 import { ACTIVE_STATUSES, handleKey, PROVISIONING_TIMEOUT_REASON, type SessionService } from "./sessions";
 
 export type ReconcileReport = { expired: number; stuck: number; orphans: number; vanished: number; checks: number; diskKilled: number };
@@ -225,6 +226,15 @@ export class Reconciler {
       select: { id: true, status: true, runtimeHandle: true, readyAt: true },
     });
     const activeIds = new Set(active.map((s) => s.id));
+    // Author test sandboxes use a submission-specific session label. Keep them while their row is TESTING, then
+    // reconcile any leftovers as soon as the run is failed, completed, or reset after a process crash.
+    const testing = listed.some(sb => sb.labels[OWNER_LABEL] === "submission")
+      ? await this.prisma.scenarioSubmission.findMany({
+          where: { status: SubmissionStatus.TESTING },
+          select: { id: true, updatedAt: true },
+        })
+      : [];
+    const activeSubmissionIds = new Set(testing.map((s) => submissionSessionId(s.id, s.updatedAt)));
     const seenContainers = new Set<string>();
     const orphans: { sb: ListedSandbox; why: string }[] = [];
     for (const sb of listed) {
@@ -232,6 +242,11 @@ export class Reconciler {
       // sandboxes of `wom scenario test|run` are not sessions: leave them alone unless they are clearly abandoned
       if (sb.labels[OWNER_LABEL] === "cli") {
         if (now.getTime() - sb.createdAt.getTime() > CLI_SANDBOX_MAX_AGE_MS) orphans.push({ sb, why: "stale cli sandbox" });
+        continue;
+      }
+      if (sb.labels[OWNER_LABEL] === "submission") {
+        if (sb.sessionId && activeSubmissionIds.has(sb.sessionId)) continue;
+        orphans.push({ sb, why: "submission test is no longer active" });
         continue;
       }
       if (!sb.sessionId || !activeIds.has(sb.sessionId)) {

@@ -5,7 +5,7 @@ import "server-only";
 import { cache } from "react";
 import { orchestrator } from "./orchestrator";
 
-export type Capacity = { all: { active: number; max: number }; kubernetes: { active: number; max: number } };
+export type Capacity = { all: { active: number; max: number }; kubernetes: { active: number; max: number }; grafana: { active: number; max: number | null } };
 
 /** the default 5 s of the orchestrator client is an eternity on the render path */
 export const CAPACITY_TIMEOUT_MS = 1000;

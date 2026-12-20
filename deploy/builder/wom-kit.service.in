@@ -1,0 +1,22 @@
+[Unit]
+Description=Isolated rootless BuildKit
+RequiresMountsFor=/var/lib/wom-cache
+Wants=network-online.target
+Requires=squid.service nftables.service
+After=network-online.target squid.service nftables.service
+[Service]
+Type=simple
+User=bkworker
+Group=bkworker
+RuntimeDirectory=wom-kit
+RuntimeDirectoryMode=0750
+Environment=XDG_RUNTIME_DIR=/run/wom-kit
+Environment=HTTP_PROXY=http://${WORKER_IP}:3128 HTTPS_PROXY=http://${WORKER_IP}:3128
+ExecStart=/usr/bin/rootlesskit --net=slirp4netns --disable-host-loopback --copy-up=/etc /usr/local/bin/buildkitd --config /etc/wom-buildkit.toml --rootless --oci-worker-binary=${RUNC_PATH}
+Restart=on-failure
+RestartSec=3
+Delegate=yes
+MemoryMax=2304M
+TasksMax=512
+[Install]
+WantedBy=multi-user.target

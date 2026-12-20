@@ -1,0 +1,20 @@
+root = "/var/lib/wom-cache/buildkit"
+insecure-entitlements = []
+[grpc]
+  address = ["unix:///run/wom-kit/buildkitd.sock"]
+[worker.oci]
+  enabled = true
+  rootless = true
+  snapshotter = "overlayfs"
+  max-parallelism = 1
+  gc = true
+  reservedSpace = "1GB"
+  maxUsedSpace = "10GB"
+  minFreeSpace = "3GB"
+[worker.containerd]
+  enabled = false
+[frontend."gateway.v0"]
+  enabled = false
+[history]
+  maxAge = 86400
+  maxEntries = 10
